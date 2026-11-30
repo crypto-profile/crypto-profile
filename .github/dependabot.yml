@@ -19,6 +19,10 @@ updates:
         patterns: ["rustls*", "webpki*"]
       fips-module:
         patterns: ["aws-lc*", "rcgen"]
+    # Held at the =0.73.0 pin in crypto-profile-awslc4/Cargo.toml (#107, #108).
+    ignore:
+      - dependency-name: bindgen
+        versions: [">=0.73.1, <0.74.0"]
 
   - package-ecosystem: cargo
     directory: /crypto-profile-awslc3
