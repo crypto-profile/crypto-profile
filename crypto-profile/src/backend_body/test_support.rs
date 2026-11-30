@@ -13,6 +13,40 @@ use rustls::sign::SingleCertAndKey;
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use std::sync::{Arc, Mutex};
 
+/// Runs `identity` on `leaf` as the verifiers do, so an application can unit-test its
+/// [`crate::tls::PeerIdentity`] without a handshake. It only parses the leaf. No path, validity,
+/// EKU, revocation, peer-certificate rule or proof of possession is checked; the verifiers check
+/// those before the identity runs. A leaf that does not parse is refused as the verifiers refuse
+/// it, and `identity` is not called; otherwise its answer is returned unchanged. For the
+/// `Arc<dyn PeerIdentity>` passed to a verifier builder, pass `arc.as_ref()`.
+///
+#[doc = concat!("```no_run\nuse ", env!("CARGO_CRATE_NAME"), "::{rustls, test_support, tls};")]
+/// use rustls::pki_types::CertificateDer;
+/// use std::sync::Arc;
+///
+/// #[derive(Debug)]
+/// struct Workload(&'static str);
+///
+/// impl tls::PeerIdentity for Workload {
+///     fn check(&self, leaf: &tls::PeerLeaf<'_>) -> Result<(), rustls::Error> {
+///         match leaf.uri_names()?.as_slice() {
+///             [one] if *one == self.0 => Ok(()),
+///             _ => Err(rustls::Error::General("peer is not the expected workload".into())),
+///         }
+///     }
+/// }
+///
+/// # fn leaf_der() -> CertificateDer<'static> { unimplemented!() }
+/// let check: Arc<dyn tls::PeerIdentity> = Arc::new(Workload("spiffe://example.org/payments"));
+/// assert!(test_support::check_peer_identity(check.as_ref(), &leaf_der()).is_ok());
+/// ```
+pub fn check_peer_identity(
+    identity: &dyn crate::tls::PeerIdentity,
+    leaf: &CertificateDer<'_>,
+) -> Result<(), rustls::Error> {
+    crate::tls::peer_identity_check(identity, leaf)
+}
+
 /// The FIPS module's crypto library name, from aws-lc-rs's link metadata; a dynamic build loads
 /// `lib{FIPS_LIBRARY}.so` (Linux) or `lib{FIPS_LIBRARY}.dylib` (macOS).
 pub const FIPS_LIBRARY: &str = env!("CRYPTO_PROFILE_FIPS_LIBRARY");
