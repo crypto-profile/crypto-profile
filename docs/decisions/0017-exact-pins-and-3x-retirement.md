@@ -4,7 +4,7 @@ Date: 2026-11-05. Status: accepted.
 
 ## Context
 
-Each backend's manifest pins `aws-lc-rs`, `rustls`, `rustls-webpki` and `rcgen` exactly (`=`). *(Amended 2026-11-21, #54: and `aws-lc-fips-sys`; five crates where this record says four.)* Published crates consume these backends, and no decision records why the pins are exact, what that costs a consumer, or when the 3.x backend stops receiving releases (#28).
+Each backend's manifest pins `aws-lc-rs`, `rustls`, `rustls-webpki` and `rcgen` exactly (`=`). *(Amended 2026-11-21, #54: and `aws-lc-fips-sys`; five crates where this record says four.)* *(Amended 2026-11-30, #107: the 4.x manifest also pins `bindgen`, a build-dependency; see §1.)* Published crates consume these backends, and no decision records why the pins are exact, what that costs a consumer, or when the 3.x backend stops receiving releases (#28).
 
 Three facts shape the answer:
 
@@ -21,6 +21,8 @@ Three facts shape the answer:
    - `rcgen` fixes descriptor availability and its aws-lc-rs requirement, which on 3.x is the ceiling above.
 
    - *(Amended 2026-11-21, #54.)* `aws-lc-fips-sys` fixes the module build. Each build script accepts only its release's library and, from #54, requires that release's link metadata, which Cargo passes only to a direct dependent, so the pin cannot be dropped without the build failing. Dependabot proposes a move of it only because it is a direct dependency.
+
+   - *(Amended 2026-11-30, #107.)* `bindgen` (4.x only, `=0.73.0`, a build-dependency the backend's own `build.rs` does not use) exists only to constrain resolution. aws-lc-fips-sys 0.14.4 builds with `bindgen ^0.73`. bindgen 0.73.1 and 0.73.2 allow `syn` 2 or 3 and `prettyplease` 0.2 or 0.3 independently, and an incremental consumer lockfile resolved a pair that does not build. 0.73.0 pairs them. The cost, by fact 1: a consumer graph that requires bindgen 0.73.1 or later no longer resolves, and where aws-lc-fips-sys runs bindgen, its bindings lack 0.73.2's struct-layout fixes. Dependabot ignores bindgen 0.73.1-0.73.x. The pin comes off under #108: when a 0.73.x release pairs the ranges again, or when the aws-lc-fips-sys pin moves off `bindgen ^0.73`.
 
    Other dependencies resolve by caret in a consumer's graph. *(Amended 2026-11-21, #54: this sentence named `aws-lc-fips-sys` among them; the four pins are five.)* A pin moves only through a reviewed pull request, which keeps the pin comments and updates every document that names the version.
 2. **A fix in a pinned crate reaches consumers only through a crypto-profile release.** The three crates release together, so a fix in any of the four is a release of all three. *(Amended 2026-11-21, #54: any of the five.)* There is no supported path to take one ahead of a release.

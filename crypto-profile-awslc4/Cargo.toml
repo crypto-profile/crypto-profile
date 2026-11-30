@@ -44,6 +44,11 @@ rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_r
 # Pin verifier identifiers used by the shared CSR and differential tests.
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["aws-lc-rs", "aws-lc-rs-fips", "std"] }
 
+[build-dependencies]
+# Holds aws-lc-fips-sys's bindgen on 0.73.0: 0.73.1 and 0.73.2 can resolve syn 3 with
+# prettyplease 0.2 and fail to build (#107). Remove per #108.
+bindgen = { version = "=0.73.0", default-features = false }
+
 [[test]]
 name = "conformance"
 required-features = ["test-support"]

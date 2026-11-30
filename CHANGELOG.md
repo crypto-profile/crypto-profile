@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A consumer of `crypto-profile-awslc4` could fail to build `bindgen`, the build-dependency of `aws-lc-fips-sys` 0.14.4, with "the trait bound `syn::file::File: syn::parse_quote::ParseQuote` is not satisfied" (#107). bindgen 0.73.1 and 0.73.2 allow `syn` 2 or 3 and `prettyplease` 0.2 or 0.3 independently, but only matched pairs build. A fresh resolution picks a matched pair; an incremental lockfile update that already held `prettyplease` 0.2 kept it and gave bindgen `syn` 3. The backend now pins `bindgen = "=0.73.0"`, which pairs them, so a lockfile update moves bindgen onto it. With default settings, on the targets whose bindings aws-lc-fips-sys ships pregenerated (Linux and macOS, x86_64 and aarch64), bindgen is compiled but does not run. On any other target, or with aws-lc-rs's `bindgen` feature, it generates the bindings without 0.73.2's struct-layout fixes (bitfield padding, typedef layout). Behavior change: a graph that requires bindgen 0.73.1 or later no longer resolves with this backend; the pin comes off under #108 (decision 0017, amended). 3.x is unaffected: bindgen 0.72 pairs its ranges. Workaround for 0.10.2: `cargo update -p prettyplease@0.2.x`, with x from your lockfile.
+
 ### Added
 
 - `test_support::check_peer_identity(identity, leaf)` runs a `tls::PeerIdentity` on a leaf certificate as the verifiers do, so an application can unit-test its check without a handshake (#37). It parses the leaf only, refusing one that does not parse as the verifiers do; it checks no path, validity, EKU, revocation, peer-certificate rule or proof of possession. Under the `test-support` feature.
