@@ -126,6 +126,10 @@ impl Tls13AeadAlgorithm for ChachaAead {
     }
 }
 
+fn gcm_sealing_key(alg: &'static aead::Algorithm, key: &[u8]) -> Option<aead::TlsRecordSealingKey> {
+    aead::TlsRecordSealingKey::new(alg, aead::TlsProtocolId::TLS13, key).ok()
+}
+
 struct GcmAead {
     alg: &'static aead::Algorithm,
     secrets: fn(AeadKey, Iv) -> ConnectionTrafficSecrets,
@@ -133,9 +137,9 @@ struct GcmAead {
 
 impl Tls13AeadAlgorithm for GcmAead {
     fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
-        match aead::TlsRecordSealingKey::new(self.alg, aead::TlsProtocolId::TLS13, key.as_ref()) {
-            Ok(enc_key) => Box::new(GcmMessageEncrypter { enc_key, iv }),
-            Err(_) => Box::new(Unusable),
+        match gcm_sealing_key(self.alg, key.as_ref()) {
+            Some(enc_key) => Box::new(GcmMessageEncrypter { enc_key, iv }),
+            None => Box::new(Unusable),
         }
     }
 
@@ -376,6 +380,22 @@ pub(crate) mod tests {
     use super::*;
     use rustls::crypto::cipher::OutboundChunks;
 
+    #[test]
+    fn gcm_seals_with_the_tls_1_3_unit() {
+        let mut iv = [0u8; 12];
+        iv[11] = 3;
+        let mut enc = suite(&TLS13_AES_256_GCM_SHA384)
+            .aead_alg
+            .encrypter(AeadKey::from([7u8; 32]), Iv::new(iv));
+        assert!(try_seal(enc.as_mut(), b"x", 1).is_ok());
+        assert!(try_seal(enc.as_mut(), b"x", 2).is_ok());
+        assert_eq!(try_seal(enc.as_mut(), b"x", 2), Err(Error::EncryptError));
+        for alg in [&aead::AES_128_GCM, &aead::AES_256_GCM] {
+            let key = gcm_sealing_key(alg, &[7u8; 32][..alg.key_len()]).unwrap();
+            assert_eq!(key.tls_protocol_id(), aead::TlsProtocolId::TLS13);
+        }
+    }
+
     fn suite(s: &SupportedCipherSuite) -> &'static Tls13CipherSuite {
         match s {
             SupportedCipherSuite::Tls13(t) => t,
@@ -394,13 +414,21 @@ pub(crate) mod tests {
             .collect()
     }
 
-    pub(crate) fn seal(enc: &mut dyn MessageEncrypter, plain: &[u8], seq: u64) -> Vec<u8> {
+    pub(crate) fn try_seal(
+        enc: &mut dyn MessageEncrypter,
+        plain: &[u8],
+        seq: u64,
+    ) -> Result<Vec<u8>, Error> {
         let msg = OutboundPlainMessage {
             typ: ContentType::ApplicationData,
             version: ProtocolVersion::TLSv1_2,
             payload: OutboundChunks::Single(plain),
         };
-        enc.encrypt(msg, seq).unwrap().payload.as_ref().to_vec()
+        enc.encrypt(msg, seq).map(|r| r.payload.as_ref().to_vec())
+    }
+
+    pub(crate) fn seal(enc: &mut dyn MessageEncrypter, plain: &[u8], seq: u64) -> Vec<u8> {
+        try_seal(enc, plain, seq).unwrap()
     }
 
     pub(crate) fn open(

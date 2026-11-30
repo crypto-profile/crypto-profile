@@ -112,16 +112,13 @@ static TLS12_RSA_SCHEMES: &[SignatureScheme] = &[
 
 static AES128_GCM: GcmAlgorithm = GcmAlgorithm {
     alg: &aead::AES_128_GCM,
-    secrets: |key, iv| ConnectionTrafficSecrets::Aes128Gcm { key, iv },
 };
 static AES256_GCM: GcmAlgorithm = GcmAlgorithm {
     alg: &aead::AES_256_GCM,
-    secrets: |key, iv| ConnectionTrafficSecrets::Aes256Gcm { key, iv },
 };
 
 struct GcmAlgorithm {
     alg: &'static aead::Algorithm,
-    secrets: fn(AeadKey, Iv) -> ConnectionTrafficSecrets,
 }
 
 impl Tls12AeadAlgorithm for GcmAlgorithm {
@@ -141,14 +138,14 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
         write_iv: &[u8],
         explicit: &[u8],
     ) -> Box<dyn MessageEncrypter> {
-        // TLS13: nonce = fixed IV XOR sequence number (RFC 8446 §5.3, as RFC 7905 §2 does for TLS 1.2 ChaCha), not a plain counter.
-        let (Ok(enc_key), Some(iv)) = (
-            aead::TlsRecordSealingKey::new(self.alg, aead::TlsProtocolId::TLS13, enc_key.as_ref()),
-            gcm_iv(write_iv, explicit),
+        let (Some(enc_key), Ok(salt), 8) = (
+            gcm_sealing_key(self.alg, enc_key.as_ref()),
+            <[u8; 4]>::try_from(write_iv),
+            explicit.len(),
         ) else {
             return Box::new(super::tls13::Unusable);
         };
-        Box::new(GcmMessageEncrypter { enc_key, iv })
+        Box::new(GcmMessageEncrypter { enc_key, salt })
     }
 
     fn key_block_shape(&self) -> KeyBlockShape {
@@ -159,15 +156,15 @@ impl Tls12AeadAlgorithm for GcmAlgorithm {
         }
     }
 
+    // The explicit nonce is the record sequence number, which the key block cannot give, so an
+    // exported IV could repeat a nonce already sent (decision 0020).
     fn extract_keys(
         &self,
-        key: AeadKey,
-        write_iv: &[u8],
-        explicit: &[u8],
+        _: AeadKey,
+        _: &[u8],
+        _: &[u8],
     ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
-        gcm_iv(write_iv, explicit)
-            .map(|iv| (self.secrets)(key, iv))
-            .ok_or(UnsupportedOperationError)
+        Err(UnsupportedOperationError)
     }
 
     fn fips(&self) -> bool {
@@ -229,7 +226,7 @@ impl Tls12AeadAlgorithm for ChaCha20Poly1305 {
 
 struct GcmMessageEncrypter {
     enc_key: aead::TlsRecordSealingKey,
-    iv: Iv,
+    salt: [u8; 4],
 }
 
 struct GcmMessageDecrypter {
@@ -293,7 +290,10 @@ impl MessageEncrypter for GcmMessageEncrypter {
         let total_len = self.encrypted_payload_len(msg.payload.len());
         let mut payload = PrefixedPayload::with_capacity(total_len);
 
-        let nonce = aead::Nonce::assume_unique_for_key(Nonce::new(&self.iv, seq).0);
+        let mut nonce = [0u8; NONCE_LEN];
+        nonce[..4].copy_from_slice(&self.salt);
+        nonce[4..].copy_from_slice(&seq.to_be_bytes());
+        let nonce = aead::Nonce::assume_unique_for_key(nonce);
         let aad = aead::Aad::from(make_tls12_aad(seq, msg.typ, msg.version, msg.payload.len()));
         payload.extend_from_slice(&nonce.as_ref()[4..]);
         payload.extend_from_chunks(&msg.payload);
@@ -384,13 +384,8 @@ impl MessageEncrypter for ChaCha20Poly1305MessageEncrypter {
     }
 }
 
-fn gcm_iv(write_iv: &[u8], explicit: &[u8]) -> Option<Iv> {
-    let salt = <[u8; 4]>::try_from(write_iv).ok()?;
-    let explicit = <[u8; 8]>::try_from(explicit).ok()?;
-    let mut iv = [0; NONCE_LEN];
-    iv[..4].copy_from_slice(&salt);
-    iv[4..].copy_from_slice(&explicit);
-    Some(Iv::new(iv))
+fn gcm_sealing_key(alg: &'static aead::Algorithm, key: &[u8]) -> Option<aead::TlsRecordSealingKey> {
+    aead::TlsRecordSealingKey::new(alg, aead::TlsProtocolId::TLS12, key).ok()
 }
 
 fn chacha_iv(iv: &[u8]) -> Option<Iv> {
@@ -445,7 +440,7 @@ impl Prf for Tls12Prf {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tls13::tests::{hx, open, seal, unhex};
+    use super::super::tls13::tests::{hx, open, seal, try_seal, unhex};
     use super::*;
     use rustls::PeerMisbehaved;
 
@@ -586,9 +581,9 @@ mod tests {
         let mut dec = alg.decrypter(AeadKey::from([7u8; 32]), &[1, 2, 3, 4]);
         assert_eq!(enc.encrypted_payload_len(10), 10 + 8 + 16);
         let r0 = seal(enc.as_mut(), b"0123456789", 0);
-        assert_eq!((&r0[..8], r0.len()), (&[5u8; 8][..], 34));
+        assert_eq!((&r0[..8], r0.len()), (&[0u8; 8][..], 34));
         let r1 = seal(enc.as_mut(), b"0123456789", 1);
-        assert_eq!(&r1[..8], &[5, 5, 5, 5, 5, 5, 5, 4]);
+        assert_eq!(&r1[..8], &[0, 0, 0, 0, 0, 0, 0, 1]);
         assert_eq!(open(dec.as_mut(), r1, 1), Ok(b"0123456789".to_vec()));
         assert_eq!(open(dec.as_mut(), r0.clone(), 1), Err(Error::DecryptError));
         assert_eq!(open(dec.as_mut(), vec![0; 23], 0), Err(Error::DecryptError));
@@ -605,6 +600,29 @@ mod tests {
             open(dec.as_mut(), seal(enc.as_mut(), &[0x61; 16_385], 4), 4),
             Err(Error::PeerSentOversizedRecord)
         );
+    }
+
+    #[test]
+    fn gcm_seals_with_the_tls_1_2_unit_and_a_counter_nonce() {
+        for alg in [&aead::AES_128_GCM, &aead::AES_256_GCM] {
+            let key = gcm_sealing_key(alg, &[7u8; 32][..alg.key_len()]).unwrap();
+            assert_eq!(key.tls_protocol_id(), aead::TlsProtocolId::TLS12);
+        }
+        let alg = suite(ALL[0]).aead_alg;
+        let mut enc = alg.encrypter(AeadKey::from([7u8; 32]), &[1, 2, 3, 4], &[0xff; 8]);
+        let mut dec = alg.decrypter(AeadKey::from([7u8; 32]), &[1, 2, 3, 4]);
+        let seq = 0x0102_0304_0506_0708;
+        let r = seal(enc.as_mut(), b"x", seq);
+        assert_eq!(&r[..8], &seq.to_be_bytes());
+        assert_eq!(open(dec.as_mut(), r, seq), Ok(b"x".to_vec()));
+        for s in [ALL[0], ALL[3]] {
+            let mut enc =
+                suite(s)
+                    .aead_alg
+                    .encrypter(AeadKey::from([7u8; 32]), &[1, 2, 3, 4], &[0; 8]);
+            assert!(try_seal(enc.as_mut(), b"x", 2).is_ok());
+            assert_eq!(try_seal(enc.as_mut(), b"x", 1), Err(Error::EncryptError));
+        }
     }
 
     #[test]
@@ -633,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_of_the_wrong_length_refuses_and_extract_keys_names_the_algorithm() {
+    fn a_key_of_the_wrong_length_refuses_and_only_chacha_exports_its_keys() {
         let aes128 = suite(ALL[1]).aead_alg;
         let enc = aes128.encrypter(AeadKey::from([0u8; 32]), &[0; 4], &[0; 8]);
         assert_eq!(enc.encrypted_payload_len(3), 3);
@@ -644,14 +662,9 @@ mod tests {
                 .aead_alg
                 .extract_keys(AeadKey::from([1u8; 32]), iv, ex)
         };
-        assert!(matches!(
-            x(ALL[0], &[0; 4], &[0; 8]),
-            Ok(ConnectionTrafficSecrets::Aes256Gcm { .. })
-        ));
-        assert!(matches!(
-            x(ALL[1], &[0; 4], &[0; 8]),
-            Ok(ConnectionTrafficSecrets::Aes128Gcm { .. })
-        ));
+        for s in [ALL[0], ALL[1], ALL[3], ALL[4]] {
+            assert!(x(s, &[0; 4], &[0; 8]).is_err());
+        }
         assert!(matches!(
             x(ALL[2], &[0; 12], &[]),
             Ok(ConnectionTrafficSecrets::Chacha20Poly1305 { .. })
