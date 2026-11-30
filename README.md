@@ -23,7 +23,7 @@ One reviewed place for an application's cryptographic choices:
   - a sealed box under a profile;
   - signing and verification (ML-DSA-87, ECDSA, Ed25519, RSA with PKCS#1 v1.5 or PSS), under a profile for keys made through `signature::KeyPair::generate` or `KeyPair::from_pkcs8_der` and for `signature::verify`, with private keys taken only in the PKCS#8 structure their RFCs define and public keys only raw;
   - certificate requests for a `tls::CertificateKey`, a key of the profile's TLS key list that has no `sign`; it signs through the TLS key provider with the policy's TLS schemes, and its PKCS#8 export is the private key, which imports as a `signature::KeyPair` only under an `Admitted` whose signatures admit the algorithm (decision 0016, residuals 2 and 4).
-- **A capability table** that records, for each certified or submitted module and each algorithm, whether the backend implements it and what the published evidence says about it: the module's security policy, cited by table for every sourced cell, or, for a module with no published security policy, one CAVP certificate, which is never an approval ([decision 0004](docs/decisions/0004-algorithm-tested.md)).
+- **A capability table** that records, for each certified module and each algorithm, whether the backend implements it and what the module's security policy says about it, cited by table and page for every sourced cell. Alongside it, `capability::handling` names the conditions a policy places on the calling application that the crate meets when the module is used through its APIs ([decision 0020](docs/decisions/0020-4x-security-policies-and-handling.md)).
 
 ## What it is not
 
@@ -37,19 +37,19 @@ Cargo resolves one `aws-lc-rs` 1.x per lockfile, so each module line gets its ow
 
 | Backend | Module line | Status |
 |---|---|---|
-| `crypto-profile-awslc4` | AWS-LC FIPS 4.x, through aws-lc-rs 1.19 | Built from AWS-LC 4.2.0; 4.x is in CMVP review. |
+| `crypto-profile-awslc4` | AWS-LC FIPS 4.x, through aws-lc-rs 1.19 | Built from AWS-LC 4.2.0; the 4.0.0 release carries the certificates below. |
 | `crypto-profile-awslc3` | AWS-LC FIPS 3.x, through aws-lc-rs 1.17 | Built from AWS-LC 3.6.0; the 3.1.0 release carries the certificates below. |
 
 Select exactly one backend per build. Both declare `links = "crypto-profile-backend"`. Today their exact aws-lc-rs pins refuse a combined graph first; the shared links key also refuses it if those pins become compatible. Each backend exposes `awslc_version()` for the exact runtime-linked release, separately from `certificate(MODULE)`.
 
-AWS-LC 3.6.0 is a later revision of the AWS-LC FIPS 3.x line whose 3.1.0 release has the certificates below.
+AWS-LC 3.6.0 and 4.2.0 are later revisions of the AWS-LC FIPS 3.x and 4.x lines whose 3.1.0 and 4.0.0 releases have the certificates below. The crate treats each as covered by its line's certificates; that is the crate's reading, not a CMVP statement ([decision 0020](docs/decisions/0020-4x-security-policies-and-handling.md) §6).
 
-The modules' certificate status, as recorded when this file was last updated (CMVP Modules In Process list last updated 11/2/2026, captured 2026-11-02). The [CMVP lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) are authoritative.
+The modules' certificate status, as recorded when this file was last updated (2026-11-30). The [CMVP lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) are authoritative.
 
 | Module | Status |
 |---|---|
 | AWS-LC FIPS 3.1.0 | Validated: certificate [#5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314) (static) and [#5298](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5298) (dynamic). |
-| AWS-LC FIPS 4.x | Submitted, in CMVP review; not validated, and no security policy published yet. Static and dynamic are separate submissions: the CMVP [Modules In Process list](https://csrc.nist.gov/Projects/cryptographic-module-validation-program/modules-in-process/modules-in-process-list), last updated 11/2/2026, shows "AWS-LC 4 Cryptographic Module (dynamic)" and "AWS-LC 4 Cryptographic Module (static)", FIPS 140-3, both in "Comment Resolution - Lab (10/22/2026)". |
+| AWS-LC FIPS 4.0.0 | Validated 2026-11-19: certificate [#5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596) (static) and [#5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595) (dynamic). |
 
 aws-lc-rs 1.17.4 with its `fips` feature compiles ML-DSA out, so the 3.x backend refuses ML-DSA with a typed error rather than fall back. It also has no safe wrapper for the module's on-demand self-test, so `fips::self_test` refuses with `CryptoError::SelfTestUnavailable` on 3.x. See [`docs/usage.md`](docs/usage.md) for linkage, what the crate claims, and its limits.
 

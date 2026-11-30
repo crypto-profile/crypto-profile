@@ -81,3 +81,5 @@ No test allocates or feeds such a message.
 - `digest::sha256` and `digest::sha256_hex` are removed, and `digest::digest` and `digest::Hasher::new` take `&Admitted`: breaking, once, for 0.9.0 callers (`docs/usage.md` §15).
 - A format whose hash is fixed at SHA-256, such as a content address, cannot be produced under `cnsa2`, or under `cnsa1` without the option. The crate refuses it rather than carving out an exception, as for HMAC-SHA256 and HKDF-SHA256 (decisions 0008 and 0010).
 - Decisions 0008, 0010, 0012 and 0013 note what this decision settles.
+
+*(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): on 4.x the six hashes are `Approved` under Table 5 (#5596 p. 12, #5595 p. 16), as on 3.x.)*

@@ -50,3 +50,5 @@ A peer whose selected path carries an Ed25519 signature that WebPKI checks is re
 6. **Scheme cells stand for the signature-verification service.** A chain verifier is governed by its handshake scheme's cell. A future scheme cell made `NotApproved` for a TLS-protocol reason would also remove its chain verifiers.
 7. **Cells are per scheme, not per key size.** The RSA chain verifiers take moduli up to 8192 bits, beyond #5314's SigVer sizes; the chain list follows the cell, which is per scheme (#78).
 8. **A trust anchor's own signature is not checked.** WebPKI verifies each signature on the selected path from the anchor's key down; an ECDSA- or RSA-keyed anchor whose own certificate an Ed25519 CA issued (a cross-signed certificate, say) still anchors a path whose checked signatures are ECDSA or RSA. An Ed25519-keyed anchor does not: its child's signature is Ed25519, and is refused.
+
+*(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): the chain list is unchanged on 4.x. No 4.x verifier cell is `NotApproved`, Ed25519 included, so `all` keeps every verifier there.)*
