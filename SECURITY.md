@@ -12,7 +12,7 @@ In scope is this repository's own code and its claims:
 
 - the core crate `crypto-profile`: the algorithm types, the capability table and its citations, the sealed-box framing and the conformance suite;
 - the backends `crypto-profile-awslc4` and `crypto-profile-awslc3`: how each selects, composes and checks AWS-LC's primitives, its TLS policy and provider construction, its key, CSR, AEAD and sealed-box code, and its FIPS checks;
-- the claims the crate makes: a capability cell that misstates its source (a security policy's table, or for an `AlgorithmTested` cell the CAVP certificate it names), a certificate status that is wrong for the release, or documentation that implies a validation the crate does not have.
+- the claims the crate makes: a capability cell that misstates its source (a security policy's table, or for an `AlgorithmTested` cell the CAVP certificate it names), a `handling` condition the crate does not in fact meet, a certificate status that is wrong for the release, or documentation that implies a validation the crate does not have.
 
 Out of scope here, and to be reported to the project that owns the code:
 

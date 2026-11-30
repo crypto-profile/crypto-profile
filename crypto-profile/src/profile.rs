@@ -1128,8 +1128,8 @@ pub const fn mac_key_floor_bits(profile: Profile) -> usize {
     }
 }
 
-/// The longest HMAC key, in bits, the module was tested with: "Key Length: 112-524288" in the
-/// AWS-LC FIPS 3.1.0 security policies (Table 5, p. 9) and on CAVP certificate A7855.
+/// The longest HMAC key, in bits, the module was tested with: "Key Length: 112-524288" in Table 5
+/// of the AWS-LC FIPS 3.1.0 (p. 9) and 4.0.0 (#5596 pp. 9-10, #5595 p. 12) security policies.
 pub const MAC_KEY_MAX_BITS: usize = 524_288;
 
 #[cfg(test)]

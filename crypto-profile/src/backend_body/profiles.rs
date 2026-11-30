@@ -143,8 +143,8 @@ fn approves_given(
 /// Refuses with `CryptoError::NotFips` unless the module is in FIPS mode, with
 /// `CryptoError::PolicyEmpty` naming the first family `r` leaves empty, and otherwise unless every
 /// algorithm `r` names, each protocol version included, is `Approved` for the running module.
-/// Fails on the first cell that is not `Approved`; `AlgorithmTested` is not. It refuses every
-/// profile today, on both lines: no module's evidence approves TLS 1.3 or TLS 1.2 (decision 0019).
+/// Fails on the first cell that is not `Approved`. It refuses every profile today, on both lines:
+/// no module's security policy approves TLS 1.3 or TLS 1.2 (decisions 0019 and 0020).
 pub fn assert_module_approves(r: &Resolved) -> Result<(), CryptoError> {
     approves_given(aws_lc_rs::try_fips_mode().is_ok(), r, |a| {
         crypto_profile::capability(crate::MODULE, a).approval
@@ -640,10 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn three_x_approval_walks_the_real_cells_and_refuses_tls12() {
-        if crate::MODULE.line == crate::ModuleLine::AwsLcFips4 {
-            return;
-        }
+    fn approval_walks_the_real_cells_and_refuses_tls12() {
         for profile in [Profile::Fips1402, Profile::Fips1403] {
             let mut resolved = resolve(profile, Options::default()).unwrap();
             assert_eq!(
@@ -691,7 +688,10 @@ mod tests {
             assert!(!resolved.keys.is_empty());
             assert!(!resolved.tls.signature_schemes.is_empty());
             assert_eq!(resolved.excluded, excluded);
-            if crate::MODULE.linkage == crate::Linkage::Static && profile == Profile::Fips1403 {
+            if crate::MODULE.line == crate::ModuleLine::AwsLcFips3
+                && crate::MODULE.linkage == crate::Linkage::Static
+                && profile == Profile::Fips1403
+            {
                 assert!(!resolved.tls.signature_schemes.contains(&T::Ed25519));
                 assert!(!resolved.keys.contains(&S::Ed25519));
                 resolved.tls.signature_schemes.push(T::Ed25519);
@@ -1181,33 +1181,18 @@ mod admitted_tests {
         };
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
-            let want = match (crate::MODULE.line, p) {
-                (crate::ModuleLine::AwsLcFips3, Profile::Unrestricted) => {
-                    refused(AeadAlgorithm::Chacha20Poly1305)
-                }
-                (crate::ModuleLine::AwsLcFips3, _) => Ok(()),
-                (crate::ModuleLine::AwsLcFips4, _) => refused(AeadAlgorithm::Aes256Gcm),
-                (other, _) => panic!("{other:?}: no expected approval"),
+            let want = match p {
+                Profile::Unrestricted => refused(AeadAlgorithm::Chacha20Poly1305),
+                _ => Ok(()),
             };
             assert_eq!(assert_admitted_approved(&a, &[Family::Aead]), want, "{p}");
         }
-        match crate::MODULE.line {
-            crate::ModuleLine::AwsLcFips3 => {
-                assert!(cell(AeadAlgorithm::Aes128Gcm).is_approved());
-                assert!(matches!(
-                    cell(AeadAlgorithm::Chacha20Poly1305),
-                    Approval::NotApproved { .. }
-                ));
-            }
-            crate::ModuleLine::AwsLcFips4 => {
-                assert!(matches!(
-                    cell(AeadAlgorithm::Aes256Gcm),
-                    Approval::AlgorithmTested { .. }
-                ));
-                assert_eq!(cell(AeadAlgorithm::Chacha20Poly1305), Approval::Unverified);
-            }
-            other => panic!("{other:?}: no expected approval"),
-        }
+        assert!(cell(AeadAlgorithm::Aes128Gcm).is_approved());
+        assert!(cell(AeadAlgorithm::Aes256Gcm).is_approved());
+        assert!(matches!(
+            cell(AeadAlgorithm::Chacha20Poly1305),
+            Approval::NotApproved { .. }
+        ));
     }
 
     #[test]
@@ -1343,44 +1328,22 @@ mod admitted_tests {
         for &p in Profile::ALL {
             for o in [Options::default(), on()] {
                 let a = admit(p, o);
-                let first = a.hashes[0];
-                let want = match crate::MODULE.line {
-                    crate::ModuleLine::AwsLcFips3 => Ok(()),
-                    crate::ModuleLine::AwsLcFips4 => Err(CryptoError::NotApproved {
-                        algorithm: Algorithm::Hash(first),
-                        approval: cell(first),
-                    }),
-                    other => panic!("{other:?}: no expected approval"),
-                };
                 assert_eq!(
                     assert_admitted_approved(&a, &[Family::Hash]),
-                    want,
+                    Ok(()),
                     "{p} {o}"
                 );
             }
         }
         for &h in HashAlgorithm::ALL {
-            match crate::MODULE.line {
-                crate::ModuleLine::AwsLcFips3 => assert!(cell(h).is_approved(), "{h:?}"),
-                crate::ModuleLine::AwsLcFips4 => {
-                    assert!(matches!(cell(h), Approval::AlgorithmTested { .. }), "{h:?}")
-                }
-                other => panic!("{other:?}: no expected approval"),
-            }
+            assert!(cell(h).is_approved(), "{h:?}");
         }
         assert_eq!(
             assert_admitted_approved(
                 &admit(Profile::Fips1403, Options::default()),
                 &[Family::Hash]
             ),
-            if crate::MODULE.line == crate::ModuleLine::AwsLcFips3 {
-                Ok(())
-            } else {
-                Err(CryptoError::NotApproved {
-                    algorithm: Algorithm::Hash(HashAlgorithm::Sha512),
-                    approval: cell(HashAlgorithm::Sha512),
-                })
-            }
+            Ok(())
         );
     }
 
@@ -1562,8 +1525,8 @@ mod admitted_tests {
             (crate::ModuleLine::AwsLcFips3, crate::Linkage::Static) => {
                 Some(SignatureAlgorithm::Ed25519)
             }
-            (crate::ModuleLine::AwsLcFips3, crate::Linkage::Dynamic) => None,
-            (crate::ModuleLine::AwsLcFips4, _) => Some(SignatureAlgorithm::MlDsa87),
+            (crate::ModuleLine::AwsLcFips3, crate::Linkage::Dynamic)
+            | (crate::ModuleLine::AwsLcFips4, _) => None,
             other => panic!("{other:?}: no expected approval"),
         };
         assert_eq!(
@@ -1578,14 +1541,7 @@ mod admitted_tests {
                 &admit(Profile::Bsi, Options::default()),
                 &[Family::Signature]
             ),
-            if crate::MODULE.line == crate::ModuleLine::AwsLcFips3 {
-                Ok(())
-            } else {
-                Err(CryptoError::NotApproved {
-                    algorithm: Algorithm::Signature(SignatureAlgorithm::Rsa4096Sha384Pss),
-                    approval: cell(SignatureAlgorithm::Rsa4096Sha384Pss),
-                })
-            }
+            Ok(())
         );
     }
 
@@ -1786,7 +1742,6 @@ mod admitted_tests {
 
     #[test]
     fn admitted_approval_follows_this_modules_cells() {
-        let three_x = crate::MODULE.line == crate::ModuleLine::AwsLcFips3;
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
             for (families, first) in [
@@ -1812,7 +1767,7 @@ mod admitted_tests {
                 let key_agreement = families == [Family::KeyAgreement];
                 let want = if p == Profile::Unrestricted && families.contains(&Family::Kdf) {
                     Err(CryptoError::KdfInfoMayBeEmpty { profile: p })
-                } else if (three_x && !key_agreement) || first.is_none() {
+                } else if !key_agreement || first.is_none() {
                     Ok(())
                 } else {
                     let first = first.unwrap_or_else(|| panic!("{p}: nothing admitted"));
@@ -1841,32 +1796,15 @@ mod admitted_tests {
         });
         assert_eq!(
             assert_admitted_approved(&fips, &[Family::Mac, Family::Kdf, Family::KeyAgreement]),
-            if three_x {
-                refused
-            } else {
-                Err(CryptoError::NotApproved {
-                    algorithm: Algorithm::Mac(MacAlgorithm::HmacSha512),
-                    approval: crypto_profile::capability(
-                        crate::MODULE,
-                        Algorithm::Mac(MacAlgorithm::HmacSha512),
-                    )
-                    .approval,
-                })
-            }
+            refused
         );
         assert_eq!(
             assert_admitted_approved(&fips, &[Family::KeyAgreement]),
             refused
         );
-        let approval = crypto_profile::capability(crate::MODULE, p384).approval;
-        match (crate::MODULE.line, crate::MODULE.linkage) {
-            (crate::ModuleLine::AwsLcFips3, crate::Linkage::Static | crate::Linkage::Dynamic) => {
-                assert!(matches!(approval, Approval::NotApproved { .. }))
-            }
-            (crate::ModuleLine::AwsLcFips4, crate::Linkage::Static | crate::Linkage::Dynamic) => {
-                assert!(matches!(approval, Approval::AlgorithmTested { .. }))
-            }
-            other => panic!("{other:?}: no expected approval"),
-        }
+        assert!(matches!(
+            crypto_profile::capability(crate::MODULE, p384).approval,
+            Approval::NotApproved { .. }
+        ));
     }
 }

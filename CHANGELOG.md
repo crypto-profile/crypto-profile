@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `capability::handling(module, algorithm)`, with `Condition` and `Handling`. It names, per cell, each condition a module's security policy places on the calling application that the crate enforces when the module is used through its APIs, with the policy text that imposes it (decision 0020 §7). The record and IV conditions are pinned by tests that fail if the crate stops meeting them, EMS on the client configuration, and the two TLS-group conditions hold by construction:
+  - the secp256r1 and secp384r1 groups: an application that implements TLS, and ephemeral keys from the module's key pair generation;
+  - TLS 1.2: the extended master secret;
+  - the TLS 1.2 and TLS 1.3 AES-GCM suites: records sealed by the module's TLS 1.2 (IG C.H Scenario 1) or TLS 1.3 (Scenario 5) GCM implementation;
+  - AES-GCM outside TLS: the IV drawn inside the module's seal (Scenario 2).
+
+  `docs/usage.md` §3 sets out the consumer boundary: what the crate claims, only through its APIs, and what it leaves to the deployer or integrator (decision 0020 §8). QUIC packet protection is a named residual (`docs/profiles.md` §4, item 29).
+
+### Changed
+
+- The 4.x backend moves onto its validated certificates, CMVP #5596 (static) and #5595 (dynamic), AWS-LC FIPS 4.0.0, validated 2026-11-19 (#81, decision 0020).
+  - `certificate()` reports both as `CertStatus::Validated`, with their numbers and security policies.
+  - Every 4.x cell cites its own build's security policy, table and page. No cell on any module is `AlgorithmTested`; the variant stays in the public enum.
+  - 4.x cells become `Approved` where the policies list them: every signature algorithm and scheme (ML-DSA-87, ECDSA, Ed25519, RSA), ML-KEM-1024, secp256r1 and secp384r1, the six AES-GCM suites, the hashes, HMACs, HKDFs and one-step KDFs, and AES-GCM outside TLS. So `assert_admitted_approved` now passes on 4.x for the MAC, KDF, AEAD, hash and signature families, as it does on 3.x dynamic. `assert_module_approves` still refuses every profile, at TLS 1.3 or TLS 1.2.
+  - The crate treats its AWS-LC 4.2.0 build as covered by the 4.0.0 certificates, as it treats 3.6.0 against 3.1.0, and says that is its reading, not a CMVP statement (`docs/usage.md` §10).
+  - Behavior change: on 4.x, ECDH outside TLS, ChaCha20-Poly1305 (outside TLS and in its three suites) and `Protocol(Tls12)` are `NotApproved`, as on 3.x. Before, they were `AlgorithmTested` or `Unverified`. TLS 1.3 and the three hybrid groups stay `Unverified` on both lines, now with the reason that the certificate does not claim the composition (decision 0020 §§3-4).
+- On 3.x, the TLS 1.3 AES-GCM suites cite §2.7 GCM IV Scenario 5 and the TLS 1.2 ones Scenario 1, instead of Table 5 alone. The one-step KDF cells name the CAVP certificate that lists their hashes (A6288, A6176). The IG C.K Resolution 5 citations name their edition. No 3.x verdict changes.
+
+### Fixed
+
+- The TLS 1.2 AES-GCM record encrypter sealed with the module's TLS 1.3 IV unit (`TlsProtocolId::TLS13`, IG C.H Scenario 5), with an explicit nonce of fixed IV XOR sequence number, on both lines (#101, found by the Microkosmos CBOM cross-check). Each security policy approves GCM only "under each scenario, and using the referenced APIs" (§2.7), and IG C.H (p. 147) confines a TLS 1.3 IV to TLS 1.3, so the `Approved` TLS 1.2 GCM suite cells on 3.x overclaimed. It now seals with `TlsProtocolId::TLS12` (Scenario 1), using the RFC 5288 counter as the explicit nonce: salt || sequence number. The four TLS 1.2 GCM suite cells cite Scenario 1 and stay `Approved`. Behavior change: TLS 1.2 AES-GCM records carry the record sequence number as their explicit nonce. Peers read the explicit nonce from the record, so interoperability is unchanged. The provider also refuses to export TLS 1.2 AES-GCM traffic keys (`dangerous_extract_secrets`, for kernel TLS): the key block cannot give the next sequence number, so an exported IV could repeat a nonce already sent. TLS 1.3 and ChaCha20-Poly1305 keys export as before.
+
 ## [0.10.2] - 2026-11-22
 
 ### Added

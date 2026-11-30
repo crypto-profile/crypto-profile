@@ -39,3 +39,5 @@ The evidence, retrieved 2026-11-22 (editions and hashes in [sources](../sources.
 - The change ships as a conformance fix (CHANGELOG, Fixed): the earlier `Approved` was an overclaim.
 - Protocol cells do not affect rustls's FIPS classification or the certificate-chain list. Those key on verifier cells only ([decision 0018](0018-chain-verification-follows-capability.md)), so `fips::assert_fips_*_config` is unchanged.
 - [Decision 0003](0003-quality-bar.md) §4's second residual, that every walk stops at a version cell, now holds on 3.x too.
+
+*(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): §3's 4.x sentence now holds. On #5596 and #5595, `Protocol(Tls12)` is `NotApproved` on their Table 5 (p. 10, p. 14) and Table 8 (p. 14, p. 18), overriding Table 14's TLS KDF Key Derivation row (p. 32, p. 40), and citing IG D.Q (p. 220) and IG 2.4.B item 6 (p. 45) of the August 19, 2026 edition, the one in force at their validation.)*

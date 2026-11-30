@@ -92,3 +92,5 @@ Every admitted pairing of a curve and a KDF meets SP 800-56C Rev. 2 §7 (p. 26):
 - An HPKE base-mode KEM is built from `ecdh` with `kdf::Spec::Dhkem`; its key schedule and AEAD are the consumer's. *(Amended 2026-11-03, #44: its AEAD seal cannot be built on `aead`; [decision 0013](0013-aead.md).)*
 - `sealbox` is no longer outside every profile: `bsi` and `cnsa2` refuse it, and its callers pass an `Admitted`.
 - Decision 0001 §3 and §5 and decision 0004 §4 are amended for the two 4.x X25519 cells sourced from implementation guidance; decisions 0008, 0010 and 0012 note what this decision settles.
+
+*(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): on 4.x, ECDH outside TLS is `NotApproved` on the same §2.7 text as 3.x (#5596 p. 22, #5595 pp. 29-30). The one-step cells are `Approved` under Table 5's KDA OneStep rows (#5596 p. 10, #5595 p. 13). #5596's rows name no hash, and A7903 lists SHA2-256, SHA2-384 and SHA2-512, as A6288 and A6176 do on 3.x; #5595's second row, whose first certificate is A7856, names them itself. X25519 cites each build's own policy and IG C.K Resolution 5 (August 19, 2026 edition, p. 160).)*

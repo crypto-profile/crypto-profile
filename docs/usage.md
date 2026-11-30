@@ -19,7 +19,7 @@ Call `crypto::awslc_version()` for the exact runtime-linked AWS-LC release. This
 
 Every backend exposes the same module paths (`aead`, `csr`, `digest`, `ecdh`, `fips`, `hmac`, `kdf`, `random`, `sealbox`, `signature`, `tls`), re-exports the core crate, and declares `pub const MODULE: Module`. Writing `use crypto_profile_awslc4 as crypto;` keeps a later change of module line to one line of `Cargo.toml`.
 
-ML-DSA is available only on the 4.x backend: aws-lc-rs 1.17.4 compiles its `pqdsa` module out under `fips` (`aws-lc-rs-1.17.4/src/lib.rs:283-284`), while 1.19.0 exposes `signature::ML_DSA_87_SIGNING` unconditionally (`aws-lc-rs-1.19.0/src/signature.rs:1191`). The capability table marks ML-DSA unavailable on 3.x, so the 3.x backend refuses it with `CryptoError::Unavailable` (`crypto-profile/src/capability.rs`, `three_x` and `ensure_available`).
+ML-DSA is available only on the 4.x backend: aws-lc-rs 1.17.4 compiles its `pqdsa` module out under `fips` (`aws-lc-rs-1.17.4/src/lib.rs:283-284`), while 1.19.0 exposes `signature::ML_DSA_87_SIGNING` unconditionally (`aws-lc-rs-1.19.0/src/signature.rs:1191`). The capability table marks ML-DSA unavailable on 3.x, so the 3.x backend refuses it with `CryptoError::Unavailable` (`crypto-profile/src/capability.rs`, `ml_dsa_available` and `ensure_available`).
 
 ## 2. Static or dynamic linkage
 
@@ -36,9 +36,9 @@ AWS-LC supports static FIPS builds only on Linux ("Static FIPS builds are only s
 | Module | Static | Dynamic |
 |---|---|---|
 | AWS-LC FIPS 3.1.0 | certificate #5314 | certificate #5298 |
-| AWS-LC FIPS 4.x | "AWS-LC 4 Cryptographic Module (static)", FIPS 140-3, in CMVP review | "AWS-LC 4 Cryptographic Module (dynamic)", FIPS 140-3, in CMVP review |
+| AWS-LC FIPS 4.0.0 | certificate #5596 | certificate #5595 |
 
-Sources: the CMVP certificate pages for [#5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314) and [#5298](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5298); the CMVP [Modules In Process list](https://csrc.nist.gov/Projects/cryptographic-module-validation-program/modules-in-process/modules-in-process-list), last updated 11/2/2026, where both 4.x modules are in "Comment Resolution - Lab (10/22/2026)".
+Sources: the CMVP certificate pages for [#5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314), [#5298](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5298), [#5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596) and [#5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595).
 
 **How the crate knows.** aws-lc-fips-sys 0.14.4 reports `link_kind` (`static` or `dylib`) as build metadata (`aws-lc-fips-sys-0.14.4/README.md:11-24`), and aws-lc-rs re-exports it under its own `links` key (`aws-lc-rs-1.19.0/build.rs:53-124`). The backend's build script (`crypto-profile-awslc4/build.rs`) reads the variable matching `DEP_AWS_LC_RS_*_SYS_LINK_KIND`, found by prefix because the name embeds the aws-lc-rs version. If the variable is absent or holds anything other than `static` or `dylib`, the build fails; the crate never guesses a linkage.
 
@@ -46,7 +46,7 @@ A dynamic build loads the library the build reports: aws-lc-rs re-exports the mo
 
 **Reading it at run time.**
 - `crypto_profile_awslc4::MODULE` is the `Module { line, linkage }` this build links (`crypto-profile-awslc4/src/lib.rs`).
-- `crypto_profile_awslc4::fips::certificate()` returns that module's `Certificate`: its name, its number (absent while in review), its status as recorded when this crate version was released, and its security-policy URL (absent while none is published) (`crypto-profile/src/capability.rs`, `certificate`).
+- `crypto_profile_awslc4::fips::certificate()` returns that module's `Certificate`: its name, its number, its status as recorded when this crate version was released, and its security-policy URL (`crypto-profile/src/capability.rs`, `certificate`).
 
 **The non-FIPS `aws-lc-sys`.** Two things turn on `aws-lc-rs/aws-lc-sys`: aws-lc-rs's default features, which the backend keeps (`aws-lc-rs-1.19.0/Cargo.toml`, `[features] default`), and rcgen's `aws_lc_rs` feature, which the `csr` module needs (`rcgen-0.14.10/Cargo.toml`, `[features]`); rustls no longer does, because the backend builds it without a provider feature (`ci/shipped-graph.sh`). So `aws-lc-sys` 0.47.0 is in the lockfile and is compiled. With `fips` on, aws-lc-rs binds the FIPS library instead (`extern crate aws_lc_fips_sys as aws_lc`, `aws-lc-rs-1.19.0/src/lib.rs:245-248`). None of the test binaries, static or dynamic, contains a symbol from the non-FIPS library. Each library's symbols carry a version prefix, so the check is repeatable: `nm <test binary> | grep -c aws_lc_0_47_0_` gives 0 on either linkage. `grep -c aws_lc_fips_0_14_4_` gives about 2,280 on a static test binary, where the module's symbols are defined; on a dynamic one it gives about 150, all undefined (`U`), because they are resolved from the shared library at load time. The 3.x backend has the same shape: aws-lc-rs 1.17.4's default features and rcgen 0.14.9 keep `aws-lc-sys` 0.45.0 in its graph, and no 3.x test binary contains an `aws_lc_0_45_0_` symbol (`grep -c aws_lc_0_45_0_` gives 0 on both linkages; `grep -c aws_lc_fips_0_13_17_` gives about 1,550 on a static test binary and about 140 on a dynamic one, all undefined).
 
@@ -54,20 +54,53 @@ A dynamic build loads the library the build reports: aws-lc-rs re-exports the mo
 
 The crate claims two things:
 - which module a build links, as `MODULE`;
-- that module's certificate status as of the crate version's release, as `certificate()`, with the source behind every capability cell: a security policy's table, or, for an `AlgorithmTested` cell, the CAVP certificate it names.
+- that module's certificate status as of the crate version's release, as `certificate()`, with the source behind every capability cell: a security policy's table and page.
 
 The [CMVP validated and Modules In Process lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) are authoritative. A status recorded in a released crate does not move when the CMVP list does.
 
 The crate never claims:
 - that it is validated or certified itself;
-- that a deployment's operating system or processor is a tested operational environment. Both 3.x certificates list Amazon Linux 2023 only, on Graviton4 and Xeon Platinum 8375C, each with and without PAA (#5314 and #5298 security policies, Table 3, p. 7). Whether a deployment falls inside a certificate's operational environments is the deployer's determination.
+- that a deployment's operating system or processor is a tested operational environment. Both 3.x certificates list Amazon Linux 2023 only, on Graviton4 and Xeon Platinum 8375C, each with and without PAA (#5314 and #5298 security policies, Table 3, p. 7); the vendor-affirmed list is empty. Whether a deployment falls inside a certificate's operational environments is the deployer's determination.
 
-**The 4.x modules**, static and dynamic, are submitted, in CMVP review, with no security policy published: the CMVP [Modules In Process list](https://csrc.nist.gov/Projects/cryptographic-module-validation-program/modules-in-process/modules-in-process-list), last updated 11/2/2026, lists "AWS-LC 4 Cryptographic Module (dynamic)" and "AWS-LC 4 Cryptographic Module (static)", FIPS 140-3, both in "Comment Resolution - Lab (10/22/2026)". Neither is validated. With no policy to cite, a 4.x cell is `Approval::AlgorithmTested { cavp }` where one AWS-LC FIPS 4.0.0 CAVP certificate of its own build (A7839-A7876 dynamic, A7886-A7923 static) shows every operation the cell needs, and `Unverified` otherwise ([decision 0004](decisions/0004-algorithm-tested.md)). An `AlgorithmTested` cell claims only the parameters its `cavp` names; for a signature scheme, rustls verifies a wider range of peer keys (decision 0004 §5). On each build, of the 63 cells, 42 are `AlgorithmTested`, 19 `Unverified` and 2 `NotApproved`, the same cells on both:
-- `AlgorithmTested`: the three RSA keys and the three RSA-PSS signatures; ML-DSA-87 and Ed25519 (keys and schemes), ML-KEM-1024, the three SHA-2 and three SHA-3 hashes, the three HMACs and the three HKDFs; the three ECDSA and six RSA handshake schemes and the three one-step KDFs; secp384r1, secp256r1 and ECDH on the three NIST curves; AES-128-GCM and AES-256-GCM outside TLS;
-- `Unverified`: the three hybrid groups, because CAVP has no algorithm for them; the nine cipher suites, because no ChaCha20 certificate exists and no single certificate shows every operation the AES-GCM suites need; TLS 1.2 and TLS 1.3, because no certificate shows a TLS 1.2 KDF with extended master secret or a TLS 1.3 KDF; the four ECDSA keys, because no single certificate shows every operation they need; and ChaCha20-Poly1305 outside TLS;
-- `NotApproved`: X25519, as a TLS group and in key agreement (FIPS 140-3 IG C.K Resolution 5, p. 160).
+**The 4.x modules**, static and dynamic, are validated: certificates #5596 and #5595, 2026-11-19, AWS-LC FIPS 4.0.0. Each build's cells cite its own security policy and pages ([decision 0020](decisions/0020-4x-security-policies-and-handling.md)). Both test the same operational environments as 3.x on Amazon Linux 2023, adding c7a.metal (AMD EPYC Genoa): #5596 and #5595 security policies, Table 3 (p. 7 and p. 9).
 
-On the 3.x line, 47 cells are `Approved`, 12 `NotApproved` (TLS 1.2 among them, [decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md)) and 4 `Unverified` (the three hybrid groups and TLS 1.3) on the dynamic build; on the static build Ed25519, as a key and as a scheme, is `NotApproved`, so 45, 14 and 4 ([decision 0015](decisions/0015-signatures.md)). `certificate()` reports `CertStatus::InProcess` with no number for both 4.x builds (`crypto-profile/src/capability.rs`, `four_x`, `four_x_cell` and `certificate`). Neither `AlgorithmTested` nor `Unverified` is ever treated as approved (`Approval::is_approved`).
+Per build, of the 63 cells:
+
+| | Approved | NotApproved | Unverified |
+|---|---|---|---|
+| 4.x, static and dynamic | 49 | 10 | 4 |
+| 3.x dynamic | 47 | 12 | 4 |
+| 3.x static | 45 | 14 | 4 |
+
+- 4.x has every 3.x dynamic verdict, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
+- On 3.x static, Ed25519, as a key and as a scheme, is `NotApproved` ([decision 0015](decisions/0015-signatures.md)).
+- `NotApproved` on every module:
+  - TLS 1.2 ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md));
+  - ChaCha20-Poly1305, in the three suites and outside TLS;
+  - ECDH outside TLS;
+  - X25519, as a TLS group and in key agreement.
+- `Unverified` on every module: TLS 1.3 and the three hybrid groups. The certificate alone does not settle them, and an integrator can assess the composition (decision 0020 §§3-4).
+
+No cell is `AlgorithmTested`; the variant stays for a module with CAVP certificates and no security policy ([decision 0004](decisions/0004-algorithm-tested.md)). Neither `AlgorithmTested` nor `Unverified` is ever treated as approved (`Approval::is_approved`).
+
+**Handling.** A security policy places some conditions on the application that calls the module, and the crate is that application when the module is used through its APIs. `capability::handling(module, algorithm)` lists, per cell, each condition the crate enforces, with the policy text that imposes it (decision 0020 §7). The record and IV conditions are pinned by tests, EMS on the client configuration, and the two TLS-group conditions hold by construction:
+- the NIST-curve TLS groups: an application that implements TLS, and ephemeral keys from the module's key pair generation;
+- TLS 1.2: the extended master secret;
+- the AES-GCM suites: TLS 1.2 records through the module's TLS 1.2 GCM implementation (IG C.H Scenario 1), TLS 1.3 records through its TLS 1.3 one (Scenario 5);
+- AES-GCM outside TLS: the IV drawn inside the module's seal (Scenario 2).
+
+It does not list conditions the crate leaves to rustls's design (abort or re-key at IV-counter exhaustion; new keys after power loss, since session keys live in memory only) or that fall on a cell the certificate does not settle (ML-KEM's "remaining steps", which in TLS 1.3 are the `Unverified` key schedule).
+
+**The consumer boundary.** The crate's claims stop at its own APIs. It claims nothing for:
+- direct use of aws-lc-rs or AWS-LC;
+- a rustls configuration edited after the crate built it, or the provider's components (a key-exchange group's `start`, an AEAD) called outside a rustls connection;
+- kernel TLS. The provider refuses to export TLS 1.2 AES-GCM traffic keys (`dangerous_extract_secrets` fails with `UnsupportedOperationError`): the explicit nonce is the record sequence number, which the key block cannot give, so an exported IV could repeat a nonce already sent. TLS 1.3 and ChaCha20-Poly1305 keys export as before;
+- anything the module's own evidence lacks: the TLS 1.2 RFC 7627 test, the TLS 1.3 KDF CVL, a hybrid claim;
+- an operating environment outside a certificate's tested list;
+- SSPs loaded from outside the module, which each certificate's caveat excludes ("No assurance of minimum security of SSPs ... that are externally loaded");
+- an integrator's assessment of a composition, such as TLS 1.3 or the hybrids.
+
+QUIC packet protection seals AES-GCM under a nonce the caller builds, which meets no GCM scenario of either line's policy. It is a named residual ([profiles](profiles.md), section 4).
 
 ## 4. Build prerequisites
 
@@ -159,15 +192,15 @@ These follow from rustls; they apply to any configuration this crate builds.
 The backend answers two questions that are easy to confuse.
 
 **rustls's FIPS-mode classification.** `fips::assert_fips_client_config` and `fips::assert_fips_server_config` (`crypto-profile/src/backend_body/fips.rs`) refuse a configuration for which rustls's `fips()` is false. That holds when the module reports FIPS mode and rustls classifies every cipher suite, key-exchange group and signature verification algorithm, the random source and the key provider as FIPS (`rustls-0.23.46/src/crypto/mod.rs:294-307`), with Extended Master Secret required where TLS 1.2 is enabled (`src/client/client_conn.rs:396-409`, `src/server/server_conn.rs:553-563`).
-- X25519 and ChaCha20-Poly1305 report `false`; every other component, the HKDF and TLS PRF included, reports the module's FIPS mode; a hybrid reports its first group's (SecP384r1MLKEM1024 follows P-384), mirroring rustls's built-in provider (`crypto-profile/src/provider/{kx,tls13,tls12}.rs`; test `every_shared_component_classifies_fips_as_the_reference`). The ChaCha20-Poly1305 QUIC algorithm (`crypto-profile/src/provider/quic.rs`) reports `fips() == false` because ChaCha20 is not FIPS-approved, unlike rustls's built-in one, which reports the module's mode; the suite-level classification is identical (`false`), and the AES QUIC algorithms report the module's mode.
+- X25519 and ChaCha20-Poly1305 report `false`; every other component, the HKDF and TLS PRF included, reports the module's FIPS mode; a hybrid reports its first group's (SecP384r1MLKEM1024 follows P-384), mirroring rustls's built-in provider (`crypto-profile/src/provider/{kx,tls13,tls12}.rs`; test `every_shared_component_classifies_fips_as_the_reference`). The ChaCha20-Poly1305 QUIC algorithm (`crypto-profile/src/provider/quic.rs`) reports `fips() == false` because ChaCha20 is not FIPS-approved, unlike rustls's built-in one, which reports the module's mode; the suite-level classification is identical (`false`), and the AES QUIC algorithms report the module's mode. That classification is rustls's, not an approval: QUIC packet protection meets no GCM scenario of either line's policy, and rustls folds a QUIC algorithm's `fips()` into its TLS 1.3 suite's, so reporting `false` would mark every FIPS TLS 1.3 configuration non-FIPS ([decision 0020](decisions/0020-4x-security-policies-and-handling.md) §8).
 - A signature verifier reports `false` where the build's module refuses it (its capability cell is `NotApproved`): on the 3.x static build, the Ed25519 verifier, which #5314's Approved Services table (Table 12, pp. 24-25) leaves out of signature verification (`crypto-profile/src/provider/verify.rs`, `fips_given`; [decision 0018](decisions/0018-chain-verification-follows-capability.md)). No profile but `unrestricted` lists the Ed25519 scheme.
 - So a policy with X25519 or ChaCha20-Poly1305, or on the 3.x static build one with the Ed25519 scheme, fails it, and one with the hybrid groups SecP384r1MLKEM1024, X25519MLKEM768 or SECP256R1MLKEM768 passes it. rustls does not require Extended Master Secret for a configuration it does not classify as FIPS.
 
-**The crate's approval report.** `fips::approval(alg)` returns the capability cell's `Approval` for this build's module, as its source states it: the module's security policy, or, for a module with none published, the CAVP certificate behind an `AlgorithmTested` cell (decision 0004). It is void (`Unverified`) unless the module reports FIPS mode at the time of the call (`crypto-profile/src/backend_body/fips.rs`, `approval` and `approval_given`).
-- On 3.x, the hybrid groups are `Unverified`, because neither 3.x security policy mentions hybrid key establishment, and so is TLS 1.3, because the policies' TLS KDF row lists v1.0/1.1 and v1.2 only (`crypto-profile/src/capability.rs`, `three_x`). TLS 1.2 is `NotApproved`. The policies' KDF TLS row is the SP 800-135 test, with no "TLS v1.2 KDF RFC7627" test of the extended master secret, and Table 8 disallows the KDF without it. FIPS 140-3 IG D.Q says an untested TLS 1.2 KDF "shall not be used in the approved mode" ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
-- On 4.x, no security policy is published: a cell of either build is `AlgorithmTested`, `Unverified` or, for X25519, `NotApproved`, as §3 lists. None is approved.
+**The crate's approval report.** `fips::approval(alg)` returns the capability cell's `Approval` for this build's module, as the module's security policy states it. It is void (`Unverified`) unless the module reports FIPS mode at the time of the call (`crypto-profile/src/backend_body/fips.rs`, `approval` and `approval_given`).
+- On both lines, the hybrid groups are `Unverified`: no policy claims hybrid key establishment (IG D.S Scenario 2), and the combination runs outside the module. So is TLS 1.3, because the policies' TLS KDF row lists v1.0/1.1 and v1.2 only (`crypto-profile/src/capability.rs`, `capability`; decision 0020 §§3-4). TLS 1.2 is `NotApproved`. The policies' KDF TLS row is the SP 800-135 test, with no "TLS v1.2 KDF RFC7627" test of the extended master secret, and Table 8 disallows the KDF without it. FIPS 140-3 IG D.Q says an untested TLS 1.2 KDF "shall not be used in the approved mode" ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
+- The 4.x cells follow the same rules on #5596 and #5595, as §3 lists.
 
-`assert_module_approves(&resolved)` refuses with `NotFips` unless the module reports FIPS mode, and with `PolicyEmpty` if a family of the resolved profile is empty. Otherwise it checks the capability cell of every algorithm the resolved profile names, as `fips::approval` reports it in FIPS mode, and refuses every cell that is not `Approved`, `AlgorithmTested` included ([`profiles.md`](profiles.md) §6).
+`assert_module_approves(&resolved)` refuses with `NotFips` unless the module reports FIPS mode, and with `PolicyEmpty` if a family of the resolved profile is empty. Otherwise it checks the capability cell of every algorithm the resolved profile names, as `fips::approval` reports it in FIPS mode, and refuses every cell that is not `Approved` ([`profiles.md`](profiles.md) §6).
 
 **Passing the first is not the second.** A configuration that rustls classifies as FIPS can include algorithms whose approval this crate cannot source. Use `assert_fips_*` to refuse X25519, ChaCha20 and non-EMS TLS 1.2; use `approval` for the cell and its source, which is `Approved` only where a security policy says so.
 
@@ -208,7 +241,7 @@ aws-lc-fips-sys has a start-up check that aborts the process if the runtime libr
 
 ## 10. Which module a build is
 
-The 4.x backend compiles aws-lc-fips-sys 0.14.4, which bundles AWS-LC 4.2.0 source (`AWSLC_VERSION_NUMBER_STRING "4.2.0"`, `aws-lc-fips-sys-0.14.4/aws-lc/include/openssl/base.h:125`). The modules in CMVP review are "AWS-LC 4 Cryptographic Module (static)" and "(dynamic)" (CMVP Modules In Process list, last updated 11/2/2026), and their CAVP certificates read "AWS-LC FIPS 4.0.0". Whether this build is the submitted module is unverified, and the crate does not claim it.
+The 4.x backend compiles aws-lc-fips-sys 0.14.4, which bundles AWS-LC 4.2.0 source (`AWSLC_VERSION_NUMBER_STRING "4.2.0"`, `aws-lc-fips-sys-0.14.4/aws-lc/include/openssl/base.h:125`). The 4.x certificates validate AWS-LC FIPS 4.0.0, built from aws/aws-lc at `1276fc7d9cd0f509000294e9657914c3a23e65d2` (#5596 security policy, §11.1, p. 85; #5595, p. 106). That section allows "no additions, deletions, or alterations of this set as used during module build" and expects `awslc_version_string` to return "AWS-LC FIPS 4.0.0"; this build reports 4.2.0. The crate treats 4.2.0 as a later revision of the AWS-LC FIPS 4.x line whose 4.0.0 release is CMVP #5596 (static) / #5595 (dynamic), and so covered by that line's certificates, as it treats 3.6.0 below ([decision 0020](decisions/0020-4x-security-policies-and-handling.md) §6). That is the crate's reading, not a CMVP statement.
 
 Each backend's build refuses any module but its bundled source build. aws-lc-fips-sys can instead link a system-installed AWS-LC, one named by `AWS_LC_FIPS_SYS_SYSTEM_DIR` or one it detects through `OPENSSL_DIR`, `OPENSSL_INCLUDE_DIR`/`OPENSSL_LIB_DIR` or pkg-config (`aws-lc-fips-sys-0.14.4/builder/main.rs:714-763`). The backend's build script requires the one library name aws-lc-rs reports to be the bundled build's prefixed name (`aws_lc_fips_0_14_4_crypto` on 4.x, `aws_lc_fips_0_13_17_crypto` on 3.x), and otherwise fails. On a host with a system AWS-LC installed, build with `AWS_LC_FIPS_SYS_USE_SYSTEM=0`. A bundled build with `AWS_LC_FIPS_SYS_NO_PREFIX` set to a true value is refused too, because an unprefixed module's names can collide with another libcrypto in the process. On 4.x its reported name cannot be told apart from a system module's, so the name check refuses it. 0.13.17 reports the prefixed name either way, so the 3.x build script reads `AWS_LC_FIPS_SYS_NO_PREFIX` itself, by the builder's own rules (`aws-lc-fips-sys-0.13.17/builder/main.rs:197-204,260-287,793`), and refuses it (#83). `ci/module-guard-negative.sh` checks both refusals end to end, and `ci/build-script-tests.sh` tests the guards.
 
@@ -270,7 +303,7 @@ Gaps, and what covers them instead:
 use crypto_profile_awslc4::{Family, MacAlgorithm, Options, Profile, admit, assert_admitted_approved, hmac};
 
 let admitted = admit(Profile::Cnsa2, Options::default());
-assert_admitted_approved(&admitted, &[Family::Mac])?; // refuses on 4.x today; see profiles.md §10
+assert_admitted_approved(&admitted, &[Family::Mac])?; // passes on both lines; see profiles.md §10
 let key = hmac::Key::new(&admitted, MacAlgorithm::HmacSha384, &key_bytes)?;
 let tag = key.sign(message);
 key.verify(message, tag.as_ref())?;
@@ -290,7 +323,7 @@ key.verify(message, tag.as_ref())?;
 use crypto_profile_awslc4::{Family, KdfAlgorithm, Options, Profile, admit, assert_admitted_approved, kdf};
 
 let admitted = admit(Profile::Fips1403, Options::default());
-assert_admitted_approved(&admitted, &[Family::Kdf])?; // refuses on 4.x today; see profiles.md §11
+assert_admitted_approved(&admitted, &[Family::Kdf])?; // passes on both lines; see profiles.md §11
 let mut info = b"example-app v1 session key".to_vec();
 info.extend_from_slice(&client_public_key);
 info.extend_from_slice(&server_public_key);
@@ -347,8 +380,8 @@ One-pass Diffie-Hellman (SP 800-56A Rev. 3 §6.2.2.2) in both roles. The sender 
 use crypto_profile_awslc4::{Family, KdfAlgorithm, KeyAgreementAlgorithm, Options, Profile, admit, assert_admitted_approved, ecdh, kdf};
 
 let admitted = admit(Profile::Fips1403, Options::default());
-// Today this refuses on every module line (profiles.md §12): every ECDH cell is NotApproved,
-// AlgorithmTested or Unverified. Where approval is required, stop here; otherwise log and go on.
+// This refuses on every module (profiles.md §12): each policy approves ECDH only inside TLS, so
+// every ECDH cell is NotApproved. Where approval is required, stop here; otherwise log and go on.
 if let Err(e) = assert_admitted_approved(&admitted, &[Family::KeyAgreement, Family::Kdf]) {
     if approval_required {
         return Err(e.into());
@@ -400,7 +433,7 @@ JOSE `ECDH-ES` (RFC 7518 §4.6) is the same shape with `kdf::Spec::OneStep`, `fi
 use crypto_profile_awslc4::{AeadAlgorithm, Family, Options, Profile, admit, aead, assert_admitted_approved};
 
 let admitted = admit(Profile::Fips1403, Options::default());
-assert_admitted_approved(&admitted, &[Family::Aead])?; // passes on 3.x; refuses on 4.x today, see profiles.md §13
+assert_admitted_approved(&admitted, &[Family::Aead])?; // passes on both lines; see profiles.md §13
 let key = aead::Key::new(&admitted, AeadAlgorithm::Aes256Gcm, &key_bytes)?;
 let mut buf = plaintext.to_vec();
 let (nonce, tag) = key.seal_in_place(aad, &mut buf)?;
@@ -424,7 +457,7 @@ let opened = key.open_in_place(&nonce, aad, &mut buf)?;
 use crypto_profile_awslc4::{Family, HashAlgorithm, Options, Profile, admit, assert_admitted_approved, digest};
 
 let admitted = admit(Profile::Cnsa2, Options::default());
-assert_admitted_approved(&admitted, &[Family::Hash])?; // passes on 3.x; refuses on 4.x today, see profiles.md §14
+assert_admitted_approved(&admitted, &[Family::Hash])?; // passes on both lines; see profiles.md §14
 let hash = admitted.hashes()[0]; // the profile's first choice, SHA-384 under cnsa2
 let one_shot = digest::digest(&admitted, hash, message)?;
 let mut hasher = digest::Hasher::new(&admitted, HashAlgorithm::Sha384)?;
@@ -447,7 +480,7 @@ let streamed = hasher.finish();
 use crypto_profile_awslc4::{Family, Options, Profile, SignatureAlgorithm, admit, assert_admitted_approved, signature};
 
 let admitted = admit(Profile::Cnsa2, Options::default());
-let _approval = assert_admitted_approved(&admitted, &[Family::Signature]); // Err on 4.x until a 4.x security policy is published; see profiles.md §15
+let _approval = assert_admitted_approved(&admitted, &[Family::Signature]); // Ok on both lines (on 3.x cnsa2 admits no signature); see profiles.md §15
 let key = signature::KeyPair::generate(&admitted, SignatureAlgorithm::MlDsa87)?; // 4.x only: 3.x has no ML-DSA, and cnsa2 admits nothing else
 let sig = key.sign(message)?;
 signature::verify(&admitted, SignatureAlgorithm::MlDsa87, key.public_key(), message, &sig)?;
@@ -461,5 +494,5 @@ let again = signature::KeyPair::from_pkcs8_der(&admitted, SignatureAlgorithm::Ml
 - **Public keys.** `verify` takes the raw key, `KeyPair::public_key()`'s form, the bytes of a SubjectPublicKeyInfo's `subjectPublicKey`: an uncompressed SEC 1 point, a 32-byte Ed25519 key, a 2,592-byte ML-DSA-87 key or an RFC 8017 `RSAPublicKey`. Anything else is `CryptoError::SignaturePublicKey`; a signature that does not verify is `CryptoError::Verify`.
 - **A key is held once.** A `KeyPair` holds the parsed key, so `sign` does not parse it again. `to_pkcs8_der()` encodes it on each call: ECDSA, RSA and ML-DSA-87 (the seed) as version v1, Ed25519 as version v2 with its public key. Attributes an import carried are dropped. `KeyPair` is not `Clone`, and its `Debug` prints the algorithm only.
 - **Signatures.** ECDSA signatures are DER `Ecdsa-Sig-Value`, with AWS-LC's hedged random nonce. ML-DSA-87 signs pure ML-DSA, hedged, with the empty context.
-- **Asserting approval.** `assert_admitted_approved(&admitted, &[Family::Signature])` walks the cells of the admitted signatures. It refuses every profile on 4.x until a 4.x security policy is published, and on 3.x static every profile that admits Ed25519 (`unrestricted` and `fips1403`), which #5314 does not list as an approved service.
+- **Asserting approval.** `assert_admitted_approved(&admitted, &[Family::Signature])` walks the cells of the admitted signatures. It passes every profile on 4.x. On 3.x static it refuses every profile that admits Ed25519 (`unrestricted` and `fips1403`), which #5314 does not list as an approved service, and it passes every other profile on 3.x.
 - **Names.** `SignatureAlgorithm::as_str()` and `FromStr` use the TLS key names, and `rsa2048-sha384-pss`, `rsa3072-sha384-pss` and `rsa4096-sha384-pss`.

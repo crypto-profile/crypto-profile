@@ -18,8 +18,8 @@ pub use error::{CryptoError, CsrError, Family, PeerVerifierIdentity, TlsError};
 
 pub mod capability;
 pub use capability::{
-    Approval, Capability, CertStatus, Certificate, Linkage, Module, ModuleLine, capability,
-    certificate, ensure_available,
+    Approval, Capability, CertStatus, Certificate, Condition, Handling, Linkage, Module,
+    ModuleLine, capability, certificate, ensure_available, handling,
 };
 pub mod profile;
 pub use profile::{

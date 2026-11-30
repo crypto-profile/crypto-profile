@@ -34,3 +34,5 @@ Three facts shape any shared implementation:
 - A new algorithm is a compile error until every cell and mapping is decided, which is the intent; it also makes each addition a semver event. *(Amended 2026-11-01, #33: in core only, and no longer a semver event; decision 0012.)*
 - The crate's statements about validation are limited to what a reviewer can check against a named security policy and table. Where none exists, the crate says `Unverified` and the documentation says why. *(Amended 2026-10-28: or `AlgorithmTested` under [decision 0004](0004-algorithm-tested.md)'s single-certificate rule.)*
 - A certificate status recorded in a released version can go stale; users are pointed to the CMVP lists.
+
+*(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): both 4.x modules are validated, #5596 (static) and #5595 (dynamic), and every 4.x cell cites its own build's security policy, table and page, so §5's "every 4.x approval is `Unverified`" no longer holds. The crate treats the 4.2.0 build as covered by the 4.0.0 certificates, as it treats 3.6.0 against 3.1.0, and says that this is its reading, not a CMVP statement.)*
