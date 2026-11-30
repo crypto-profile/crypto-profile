@@ -19,7 +19,7 @@ workspace = true
 test-support = []
 
 [dependencies]
-crypto-profile = { path = "../crypto-profile", version = "=0.10.2" }
+crypto-profile = { path = "../crypto-profile", version = "=0.10.3" }
 # FIPS POSTURE: aws-lc-rs 1.19 with `fips` builds aws-lc-fips-sys 0.14.4, which bundles AWS-LC 4.2.0
 # source. CMVP #5596 (static) and #5595 (dynamic) certify AWS-LC FIPS 4.0.0; the crate treats 4.2.0
 # as a later revision of that line (decision 0020) and claims no validation of its own.
@@ -37,7 +37,7 @@ zeroize = "1"
 
 [dev-dependencies]
 hex = "0.4"
-crypto-profile = { path = "../crypto-profile", version = "=0.10.2", features = ["conformance"] }
+crypto-profile = { path = "../crypto-profile", version = "=0.10.3", features = ["conformance"] }
 x509-parser = { version = "0.18", default-features = false }
 # Pin the policy/provider API so resolution cannot change its contract.
 rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
