@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `test_support::check_peer_identity(identity, leaf)` runs a `tls::PeerIdentity` on a leaf certificate as the verifiers do, so an application can unit-test its check without a handshake (#37). It parses the leaf only, refusing one that does not parse as the verifiers do; it checks no path, validity, EKU, revocation, peer-certificate rule or proof of possession. Under the `test-support` feature.
 - `capability::handling(module, algorithm)`, with `Condition` and `Handling`. It names, per cell, each condition a module's security policy places on the calling application that the crate enforces when the module is used through its APIs, with the policy text that imposes it (decision 0020 §7). The record and IV conditions are pinned by tests that fail if the crate stops meeting them, EMS on the client configuration, and the two TLS-group conditions hold by construction:
   - the secp256r1 and secp384r1 groups: an application that implements TLS, and ephemeral keys from the module's key pair generation;
   - TLS 1.2: the extended master secret;

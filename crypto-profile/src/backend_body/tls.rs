@@ -775,6 +775,23 @@ pub trait PeerIdentity: std::fmt::Debug + Send + Sync {
     fn check(&self, leaf: &PeerLeaf<'_>) -> Result<(), rustls::Error>;
 }
 
+fn run_peer_identity(
+    identity: &dyn PeerIdentity,
+    leaf: &CertificateDer<'_>,
+    cert: &webpki::EndEntityCert<'_>,
+) -> Result<(), rustls::Error> {
+    identity.check(&PeerLeaf { der: leaf, cert })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn peer_identity_check(
+    identity: &dyn PeerIdentity,
+    leaf: &CertificateDer<'_>,
+) -> Result<(), rustls::Error> {
+    let cert = webpki::EndEntityCert::try_from(leaf).map_err(pki_error)?;
+    run_peer_identity(identity, leaf, &cert)
+}
+
 impl ProfileVerifier {
     fn verify(
         &self,
@@ -820,10 +837,7 @@ impl ProfileVerifier {
             PeerVerifierIdentity::Owned { rule: None, .. } | PeerVerifierIdentity::Opaque => {}
         }
         if let Some(identity) = &self.config.peer_identity {
-            identity.check(&PeerLeaf {
-                der: leaf,
-                cert: &cert,
-            })?;
+            run_peer_identity(identity.as_ref(), leaf, &cert)?;
         }
         Ok(())
     }
@@ -1483,6 +1497,95 @@ mod tests {
             Err(rustls::Error::InvalidCertificate(
                 rustls::CertificateError::BadEncoding
             ))
+        );
+    }
+
+    type Seen = (Vec<u8>, Result<Vec<String>, rustls::Error>);
+
+    #[derive(Debug)]
+    struct Recorded {
+        result: Result<(), rustls::Error>,
+        seen: std::sync::Mutex<Vec<Seen>>,
+    }
+
+    impl Recorded {
+        fn returning(result: Result<(), rustls::Error>) -> Recorded {
+            Recorded {
+                result,
+                seen: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl PeerIdentity for Recorded {
+        fn check(&self, leaf: &PeerLeaf<'_>) -> Result<(), rustls::Error> {
+            let uris = leaf
+                .uri_names()
+                .map(|names| names.into_iter().map(str::to_owned).collect());
+            self.seen.lock().unwrap().push((leaf.der().to_vec(), uris));
+            self.result.clone()
+        }
+    }
+
+    #[test]
+    fn a_peer_identity_check_runs_on_the_parsed_leaf_and_its_answer_is_returned() {
+        let der = self_signed(vec![uri("spiffe://example.org/a")], vec![]);
+        let refusal = rustls::Error::General("not the workload".into());
+        for result in [Ok(()), Err(refusal)] {
+            let identity = Recorded::returning(result.clone());
+            assert_eq!(
+                crate::test_support::check_peer_identity(&identity, &der),
+                result
+            );
+            assert_eq!(
+                identity.seen.into_inner().unwrap(),
+                [(der.to_vec(), Ok(vec!["spiffe://example.org/a".to_owned()]))]
+            );
+        }
+    }
+
+    #[test]
+    fn a_peer_identity_check_is_not_run_on_a_leaf_that_does_not_parse() {
+        let identity = Recorded::returning(Ok(()));
+        assert_eq!(
+            crate::test_support::check_peer_identity(
+                &identity,
+                &CertificateDer::from(vec![0x30, 0x00])
+            ),
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding
+            ))
+        );
+        assert!(identity.seen.into_inner().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_peer_identity_check_sees_a_uri_the_two_parsers_count_differently_refused() {
+        let mut names = vec![0x86, 22];
+        names.extend_from_slice(b"spiffe://example.org/a");
+        names.extend_from_slice(&[0x86, 1, 0xff]);
+        let mut general_names = vec![0x30, u8::try_from(names.len()).unwrap()];
+        general_names.extend(names);
+        let der = self_signed(
+            vec![],
+            vec![rcgen::CustomExtension::from_oid_content(
+                &[2, 5, 29, 17],
+                general_names,
+            )],
+        );
+        let identity = Recorded::returning(Ok(()));
+        assert_eq!(
+            crate::test_support::check_peer_identity(&identity, &der),
+            Ok(())
+        );
+        assert_eq!(
+            identity.seen.into_inner().unwrap(),
+            [(
+                der.to_vec(),
+                Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::BadEncoding
+                ))
+            )]
         );
     }
 
