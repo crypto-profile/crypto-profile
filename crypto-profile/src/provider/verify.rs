@@ -1,5 +1,5 @@
 // Ported from rustls-webpki 0.103.17 (src/aws_lc_rs_algs.rs), Copyright 2015 Brian Smith, ISC
-// license, and rustls 0.23.46 (src/crypto/aws_lc_rs/mod.rs), Copyright (c) 2016 Joseph
+// license, and rustls 0.23.48 (src/crypto/aws_lc_rs/mod.rs), Copyright (c) 2016 Joseph
 // Birr-Pixton, MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::signature;
 use rustls::SignatureScheme;

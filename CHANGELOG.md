@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Bump `rustls` from 0.23.46 to 0.23.48 on both backends (#112), so consumers take 0.23.47's TLS 1.3 early-data fix: a server accepting early data did not check that `EndOfEarlyData` ended its record, so a following message was accepted at the wrong encryption level (an additional case of GHSA-2mjx-qc3c-rqvc). The crate does not enable early data, but a consumer's own `ServerConfig` can. 0.23.47 also refuses a QUIC `NewSessionTicket` with `max_early_data_size` 0 (RFC 9001 §4.6.1), and deprecates `quic::Connection::read_hs` for `read_hs_in_space`, which refuses a handshake message split across packet number spaces. 0.23.48's new built-in key-exchange order does not apply: the provider takes its order from `tls::Policy`. Behavior change: a write that would take a connection past its suite's confidentiality limit, where rustls closes it (TLS 1.2 records, early data), now fails with `Error::EncryptError`, as `io::ErrorKind::InvalidData` from `Writer::write`, instead of being dropped silently after `close_notify`. `rustls::quic::ClientConnection::new` and `ServerConnection::new` refuse a configuration whose provider lacks `TLS13_AES_128_GCM_SHA256`, which RFC 9001 (§5, §5.2) fixes for Initial packets, with `Error::General("a QUIC-compatible TLS13_AES_128_GCM_SHA256 is required for initial packets")`. Under `cnsa2` and `cnsa1`, which admit only `TLS13_AES_256_GCM_SHA384` at TLS 1.3, QUIC no longer starts; TLS over TCP is unaffected (`docs/usage.md` §5, `docs/profiles.md` §4 item 29). A QUIC deployment needs a policy that admits AES-128-GCM.
+
 ## [0.10.3] - 2026-11-30
 
 ### Added

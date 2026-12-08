@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/aws_lc_rs/tls13.rs), Copyright (c) 2016 Joseph
+// Ported from rustls 0.23.48 (src/crypto/aws_lc_rs/tls13.rs), Copyright (c) 2016 Joseph
 // Birr-Pixton, used under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::hkdf::KeyType;
 use aws_lc_rs::{aead, hkdf, hmac};

@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/ring/quic.rs, included by src/crypto/aws_lc_rs/mod.rs;
+// Ported from rustls 0.23.48 (src/crypto/ring/quic.rs, included by src/crypto/aws_lc_rs/mod.rs;
 // the algorithms from src/crypto/aws_lc_rs/tls13.rs), Copyright (c) 2016 Joseph Birr-Pixton, used
 // under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::aead;
@@ -248,7 +248,7 @@ mod tests {
     };
     use rustls::crypto::cipher::{AeadKey, Iv};
     use rustls::crypto::tls13::OkmBlock;
-    use rustls::quic::{Algorithm, DirectionalKeys, KeyChange, Keys, PacketKeySet, Version};
+    use rustls::quic::{Algorithm, DirectionalKeys, KeyChange, Keys, PacketKeySet, Space, Version};
     use rustls::{Side, SupportedCipherSuite, Tls13CipherSuite};
     use std::sync::Arc;
 
@@ -745,11 +745,11 @@ mod tests {
         }
     }
 
-    fn policy(versions: &[V], suite: C) -> Policy {
+    fn policy(versions: &[V], suites: &[C]) -> Policy {
         Policy {
             peer_certificate_rule: None,
             versions: versions.to_vec(),
-            cipher_suites: vec![suite],
+            cipher_suites: suites.to_vec(),
             kx_groups: vec![K::Secp384r1MlKem1024, K::Secp384r1],
             signature_schemes: T::ALL
                 .iter()
@@ -783,6 +783,7 @@ mod tests {
     fn step(
         from: &mut rustls::quic::Connection,
         to: &mut rustls::quic::Connection,
+        space: &mut Space,
     ) -> Option<KeyChange> {
         let mut buf = Vec::new();
         let change = loop {
@@ -794,7 +795,12 @@ mod tests {
                 break None;
             }
         };
-        to.read_hs(&buf).unwrap();
+        to.read_hs_in_space(&buf, *space).unwrap();
+        match change {
+            Some(KeyChange::Handshake { .. }) => *space = Space::Handshake,
+            Some(KeyChange::OneRtt { .. }) => *space = Space::ApplicationData,
+            None => {}
+        }
         change
     }
 
@@ -844,7 +850,12 @@ mod tests {
             C::Tls13Aes128GcmSha256,
             C::Tls13Chacha20Poly1305Sha256,
         ] {
-            let (client_cfg, server_cfg) = configs(&policy(&[V::Tls13], suite));
+            let suites = if suite == C::Tls13Aes128GcmSha256 {
+                vec![suite]
+            } else {
+                vec![suite, C::Tls13Aes128GcmSha256]
+            };
+            let (client_cfg, server_cfg) = configs(&policy(&[V::Tls13], &suites));
             let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
             let mut client: rustls::quic::Connection = rustls::quic::ClientConnection::new(
                 Arc::new(client_cfg),
@@ -862,9 +873,10 @@ mod tests {
             .unwrap()
             .into();
             let (mut client_changes, mut server_changes) = (Vec::new(), Vec::new());
+            let (mut client_space, mut server_space) = (Space::Initial, Space::Initial);
             for _ in 0..8 {
-                client_changes.extend(step(&mut client, &mut server));
-                server_changes.extend(step(&mut server, &mut client));
+                client_changes.extend(step(&mut client, &mut server, &mut client_space));
+                server_changes.extend(step(&mut server, &mut client, &mut server_space));
             }
             assert!(
                 !client.is_handshaking() && !server.is_handshaking(),
@@ -913,7 +925,7 @@ mod tests {
     #[test]
     fn a_quic_connection_needs_a_policy_that_admits_tls13() {
         let (client_cfg, server_cfg) =
-            configs(&policy(&[V::Tls12], C::Tls12EcdheEcdsaAes256GcmSha384));
+            configs(&policy(&[V::Tls12], &[C::Tls12EcdheEcdsaAes256GcmSha384]));
         let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
         let refused = rustls::Error::General("TLS 1.3 support is required for QUIC".into());
         assert_eq!(
@@ -925,5 +937,47 @@ mod tests {
             rustls::quic::ServerConnection::new(Arc::new(server_cfg), Version::V1, vec![]).err(),
             Some(refused)
         );
+    }
+
+    #[test]
+    fn a_quic_connection_needs_a_policy_that_admits_tls13_aes_128_gcm_for_initial_packets() {
+        let refused = rustls::Error::General(
+            "a QUIC-compatible TLS13_AES_128_GCM_SHA256 is required for initial packets".into(),
+        );
+        for suite in [C::Tls13Aes256GcmSha384, C::Tls13Chacha20Poly1305Sha256] {
+            let (client_cfg, server_cfg) = configs(&policy(&[V::Tls13], &[suite]));
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            assert_eq!(
+                rustls::quic::ClientConnection::new(
+                    Arc::new(client_cfg),
+                    Version::V1,
+                    name,
+                    vec![]
+                )
+                .err(),
+                Some(refused.clone()),
+                "{suite:?}"
+            );
+            assert_eq!(
+                rustls::quic::ServerConnection::new(Arc::new(server_cfg), Version::V1, vec![])
+                    .err(),
+                Some(refused.clone()),
+                "{suite:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_cnsa2_and_cnsa1_admit_tls13_without_aes_128_gcm() {
+        let without: Vec<_> = crate::Profile::ALL
+            .iter()
+            .copied()
+            .filter(|p| {
+                let spec = p.spec();
+                spec.versions.contains(&V::Tls13)
+                    && !spec.cipher_suites.contains(&C::Tls13Aes128GcmSha256)
+            })
+            .collect();
+        assert_eq!(without, [crate::Profile::Cnsa2, crate::Profile::Cnsa1]);
     }
 }
