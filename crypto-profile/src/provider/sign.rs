@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/aws_lc_rs/sign.rs), Copyright (c) 2016 Joseph
+// Ported from rustls 0.23.48 (src/crypto/aws_lc_rs/sign.rs), Copyright (c) 2016 Joseph
 // Birr-Pixton, used under the MIT license. See LICENSE-THIRD-PARTY.
 use crate::signature::TlsKeyPair;
 use aws_lc_rs::rand::SystemRandom;

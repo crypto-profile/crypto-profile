@@ -1,6 +1,6 @@
 Files in this package that port third-party code name their source, version and licence in a header; those licences follow.
 
-## rustls 0.23.46 (used under the MIT license)
+## rustls 0.23.48 (used under the MIT license)
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 

@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/ring/hash.rs), Copyright (c) 2016 Joseph Birr-Pixton,
+// Ported from rustls 0.23.48 (src/crypto/ring/hash.rs), Copyright (c) 2016 Joseph Birr-Pixton,
 // used under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::digest;
 use rustls::crypto;

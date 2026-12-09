@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/aws_lc_rs/sign.rs lines 322-448), Copyright (c) 2016
+// Ported from rustls 0.23.48 (src/crypto/aws_lc_rs/sign.rs lines 322-448), Copyright (c) 2016
 // Joseph Birr-Pixton, used under the MIT license. See LICENSE-THIRD-PARTY.
 use crate::provider::verify::Verifier;
 use aws_lc_rs::signature::{self, KeyPair as _, PqdsaKeyPair};

@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.46 (src/crypto/ring/kx.rs; src/crypto/aws_lc_rs/mod.rs ring_shim;
+// Ported from rustls 0.23.48 (src/crypto/ring/kx.rs; src/crypto/aws_lc_rs/mod.rs ring_shim;
 // src/crypto/aws_lc_rs/pq/{mod,mlkem,hybrid}.rs), Copyright (c) 2016 Joseph Birr-Pixton, used
 // under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::rand::SystemRandom;

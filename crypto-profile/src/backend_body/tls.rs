@@ -1,4 +1,4 @@
-// Error mapping adapted from rustls 0.23.46, Copyright (c) 2016 Joseph Birr-Pixton,
+// Error mapping adapted from rustls 0.23.48, Copyright (c) 2016 Joseph Birr-Pixton,
 // MIT license. See LICENSE-THIRD-PARTY.
 //! TLS configuration from a [`Policy`]: which versions, cipher suites, key-exchange groups and
 //! handshake signature schemes a provider carries, in preference order.
