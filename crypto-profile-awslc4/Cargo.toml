@@ -30,7 +30,7 @@ aws-lc-fips-sys = { version = "=0.14.4", default-features = false }
 # Pin the policy/provider API so resolution cannot change its contract.
 rustls = { version = "=0.23.48", default-features = false, features = ["std", "tls12"] }
 # Pin descriptor availability and FIPS dependency compatibility for this module line.
-rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "fips", "pem"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "fips", "pem"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std"] }
 pem = "4"
 zeroize = "1"
