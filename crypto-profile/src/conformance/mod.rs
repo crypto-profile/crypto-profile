@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_library_name_is_a_bare_basename() {
-        for ok in ["aws_lc_fips_0_14_4_crypto", "crypto"] {
+        for ok in ["aws_lc_fips_0_14_5_crypto", "crypto"] {
             assert!(__library_basename(ok), "{ok}");
         }
         for bad in ["", "a/crypto", "a\\crypto", "crypto\n", "cry\0pto"] {
@@ -2037,7 +2037,7 @@ macro_rules! conformance_tests {
                 "3.6.0"
             } else {
                 assert_eq!(MODULE.line, ModuleLine::AwsLcFips4);
-                "4.2.0"
+                "4.3.0"
             };
             assert_eq!(awslc_version(), expected);
         }

@@ -38,12 +38,12 @@ Cargo resolves one `aws-lc-rs` 1.x per lockfile, so each module line gets its ow
 
 | Backend | Module line | Status |
 |---|---|---|
-| `crypto-profile-awslc4` | AWS-LC FIPS 4.x, through aws-lc-rs 1.19 | Built from AWS-LC 4.2.0; the 4.0.0 release carries the certificates below. |
+| `crypto-profile-awslc4` | AWS-LC FIPS 4.x, through aws-lc-rs 1.19 | Built from AWS-LC 4.3.0; the 4.0.0 release carries the certificates below. |
 | `crypto-profile-awslc3` | AWS-LC FIPS 3.x, through aws-lc-rs 1.17 | Built from AWS-LC 3.6.0; the 3.1.0 release carries the certificates below. |
 
 Select exactly one backend per build. Both declare `links = "crypto-profile-backend"`. Today their exact aws-lc-rs pins refuse a combined graph first; the shared links key also refuses it if those pins become compatible. Each backend exposes `awslc_version()` for the exact runtime-linked release, separately from `certificate(MODULE)`.
 
-AWS-LC 3.6.0 and 4.2.0 are later revisions of the AWS-LC FIPS 3.x and 4.x lines whose 3.1.0 and 4.0.0 releases have the certificates below. The crate treats each as covered by its line's certificates; that is the crate's reading, not a CMVP statement ([decision 0020](docs/decisions/0020-4x-security-policies-and-handling.md) §6).
+AWS-LC 3.6.0 and 4.3.0 are later revisions of the AWS-LC FIPS 3.x and 4.x lines whose 3.1.0 and 4.0.0 releases have the certificates below. The crate treats each as covered by its line's certificates; that is the crate's reading, not a CMVP statement ([decision 0020](docs/decisions/0020-4x-security-policies-and-handling.md) §6).
 
 The modules' certificate status, as recorded when this file was last updated (2026-11-30). The [CMVP lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) are authoritative.
 
