@@ -31,7 +31,7 @@ fn ek_coefficients_below_q(k: KemAlgorithm, ek: &[u8]) -> bool {
     ek.get(..polys_len(k)).is_some_and(|t| {
         t.as_chunks::<3>().0.iter().all(|c| {
             let [b0, b1, b2] = c.map(u16::from);
-            (b0 | (b1 & 0x0F) << 8) < Q && (b1 >> 4 | b2 << 4) < Q
+            b0 + ((b1 & 0x0F) << 8) < Q && (b1 >> 4) + (b2 << 4) < Q
         })
     })
 }
@@ -579,6 +579,28 @@ mod tests {
     }
 
     #[test]
+    fn dk_with_an_embedded_ek_coefficient_of_q_is_refused() {
+        let a = unrestricted();
+        for &k in K::ALL {
+            let r = rank_bytes(k);
+            let mut dk = DecapsulationKey::generate(&a, k)
+                .unwrap()
+                .to_bytes()
+                .to_vec();
+            let ek = with_coefficient(&dk[r..2 * r + 32], 1, 3329);
+            dk[r..2 * r + 32].copy_from_slice(&ek);
+            let h = digest(&SHA3_256, &ek);
+            dk[2 * r + 32..2 * r + 64].copy_from_slice(h.as_ref());
+            assert!(dk_hash_matches(k, &dk), "{k:?}");
+            assert_eq!(
+                DecapsulationKey::from_bytes(&a, k, &dk).err(),
+                Some(CryptoError::KemDecapsulationKey { algorithm: k }),
+                "{k:?}"
+            );
+        }
+    }
+
+    #[test]
     fn ciphertext_length_is_checked_and_tamper_is_silent() {
         let a = unrestricted();
         for &k in K::ALL {
@@ -827,6 +849,16 @@ mod tests {
             let (_, shared) = dk.encapsulation_key().encapsulate(&a).unwrap();
             let secret = kem_shared_secret(&shared);
             let material = [&dk.to_bytes()[..], &secret[..]];
+            let ek = dk.encapsulation_key();
+            let debug = format!("{ek:?}");
+            assert!(debug.contains(k.as_str()), "{debug}");
+            assert!(
+                debug.contains(&format!("{} bytes", k.encapsulation_key_len())),
+                "{debug}"
+            );
+            for run in ek.as_bytes().windows(8) {
+                assert!(!debug.contains(&__hex::encode(run)), "{debug}");
+            }
             for debug in [format!("{dk:?}"), format!("{eph:?}"), format!("{shared:?}")] {
                 assert!(debug.contains(k.as_str()), "{debug}");
                 for m in material {
