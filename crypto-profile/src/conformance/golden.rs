@@ -3,7 +3,7 @@
 //! with the option) specify the refusal `resolve` gives; their lists are never compared with a
 //! resolved profile.
 use crate::{
-    AeadAlgorithm, Algorithm, CryptoError, Family, HashAlgorithm, KdfAlgorithm,
+    AeadAlgorithm, Algorithm, CryptoError, Family, HashAlgorithm, KdfAlgorithm, KemAlgorithm,
     KeyAgreementAlgorithm, MacAlgorithm, Module, ModuleLine, Options, Profile, SignatureAlgorithm,
     TlsSignatureScheme,
 };
@@ -433,6 +433,39 @@ pub const AEAD_GOLDEN: &[(Profile, &[AeadAlgorithm])] = &{
     ]
 };
 
+/// Each profile's ML-KEM parameter sets, in preference order. `cnsa1_unclassified_nss` changes
+/// none of them, and every cell is available on every module line.
+#[doc(hidden)]
+pub const KEM_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
+    use KemAlgorithm::{MlKem512 as K512, MlKem768 as K768, MlKem1024 as K1024};
+    [
+        (Profile::Unrestricted, &[K1024, K768, K512]),
+        (Profile::Preferred, &[K1024, K768]),
+        (Profile::Cnsa2, &[K1024]),
+        (Profile::Cnsa1, &[]),
+        (Profile::Bsi, &[]),
+        (Profile::Fips1403, &[K1024, K768, K512]),
+        (Profile::Fips1402, &[]),
+    ]
+};
+
+/// Each profile's ML-KEM parameter sets admitted for direct use as an AEAD key, in preference
+/// order. `cnsa1_unclassified_nss` changes none of them, and every cell is available on every
+/// module line.
+#[doc(hidden)]
+pub const KEM_DIRECT_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
+    use KemAlgorithm::{MlKem512 as K512, MlKem768 as K768, MlKem1024 as K1024};
+    [
+        (Profile::Unrestricted, &[K1024, K768, K512]),
+        (Profile::Preferred, &[K1024, K768]),
+        (Profile::Cnsa2, &[]),
+        (Profile::Cnsa1, &[]),
+        (Profile::Bsi, &[]),
+        (Profile::Fips1403, &[K1024, K768, K512]),
+        (Profile::Fips1402, &[]),
+    ]
+};
+
 /// Each profile's hashes with the `cnsa1_unclassified_nss` option off and on, in preference
 /// order. Every hash cell is available on every module line, so these hold on each one.
 #[doc(hidden)]
@@ -662,6 +695,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn select_admitted_agrees_with_the_kem_golden_rows_on_every_module() {
+        assert_eq!(KEM_GOLDEN.len(), Profile::ALL.len());
+        for (i, p) in Profile::ALL.iter().copied().enumerate() {
+            assert_eq!(KEM_GOLDEN[i].0, p);
+        }
+        for m in [M3S, M3D, M4S, M4D] {
+            for &(p, want) in KEM_GOLDEN {
+                for unclassified in [false, true] {
+                    let o = Options {
+                        cnsa1_unclassified_nss: unclassified,
+                        ..Options::default()
+                    };
+                    let s = crate::profile::select_admitted(p, o, m);
+                    assert_eq!(s.kems, want, "{m:?} {p} {unclassified}");
+                    assert_eq!(
+                        s.excluded,
+                        admitted_excluded(m, p),
+                        "{m:?} {p} {unclassified}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn select_admitted_agrees_with_the_kem_direct_golden_rows_on_every_module() {
+        assert_eq!(KEM_DIRECT_GOLDEN.len(), Profile::ALL.len());
+        for (i, p) in Profile::ALL.iter().copied().enumerate() {
+            assert_eq!(KEM_DIRECT_GOLDEN[i].0, p);
+        }
+        for m in [M3S, M3D, M4S, M4D] {
+            for &(p, want) in KEM_DIRECT_GOLDEN {
+                for unclassified in [false, true] {
+                    let o = Options {
+                        cnsa1_unclassified_nss: unclassified,
+                        ..Options::default()
+                    };
+                    let s = crate::profile::select_admitted(p, o, m);
+                    assert_eq!(s.kem_direct, want, "{m:?} {p} {unclassified}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kem_direct_rows_are_subsets_of_kem_rows() {
+        for (&(p, kems), &(q, direct)) in KEM_GOLDEN.iter().zip(KEM_DIRECT_GOLDEN) {
+            assert_eq!(p, q);
+            assert!(direct.iter().all(|a| kems.contains(a)), "{p}");
         }
     }
 
