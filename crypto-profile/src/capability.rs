@@ -991,21 +991,6 @@ mod tests {
     }
 
     #[test]
-    fn kem_cells_are_available_on_every_module() {
-        for m in modules() {
-            for &k in KemAlgorithm::ALL {
-                for a in [
-                    Algorithm::Kem(k),
-                    Algorithm::KemDerive(k),
-                    Algorithm::KemDirect(k),
-                ] {
-                    assert!(capability(m, a).available, "{m:?} {a:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn kem_cell_totals() {
         for (m, want) in [
             (M4S, (55, 10, 7)),

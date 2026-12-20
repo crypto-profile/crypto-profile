@@ -752,9 +752,6 @@ impl fmt::Display for KeyAgreementAlgorithm {
     }
 }
 
-/// Length in bytes of the shared key every ML-KEM parameter set produces (FIPS 203 Table 3).
-pub const SHARED_KEY_LEN: usize = 32;
-
 /// A key-encapsulation algorithm outside TLS: ML-KEM (FIPS 203). TLS key exchange is [`KxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -768,6 +765,9 @@ pub enum KemAlgorithm {
 }
 
 impl KemAlgorithm {
+    /// The shared key length in bytes, the same for every parameter set (FIPS 203 Table 3).
+    pub const SHARED_KEY_LEN: usize = 32;
+
     /// Every KEM algorithm.
     pub const ALL: &'static [KemAlgorithm] = &[
         KemAlgorithm::MlKem512,
@@ -1434,7 +1434,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(800, 1632, 768), (1184, 2400, 1088), (1568, 3168, 1568)]
         );
-        assert_eq!(SHARED_KEY_LEN, 32);
+        assert_eq!(KemAlgorithm::SHARED_KEY_LEN, 32);
     }
 
     #[test]
