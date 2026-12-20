@@ -72,7 +72,7 @@ Per build, of the 72 cells:
 | 3.x dynamic | 50 | 12 | 10 |
 | 3.x static | 48 | 14 | 10 |
 
-- 4.x has every 3.x dynamic verdict, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
+- 4.x has every 3.x dynamic verdict except `KemDerive`, which is `Unverified` on 3.x and `Approved` on 4.x, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
 - On 3.x static, Ed25519, as a key and as a scheme, is `NotApproved` ([decision 0015](decisions/0015-signatures.md)).
 - `NotApproved` on every module:
   - TLS 1.2 ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md));
