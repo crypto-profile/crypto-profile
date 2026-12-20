@@ -1,6 +1,7 @@
 //! The crate's refusals.
 use crate::algorithm::{
-    AeadAlgorithm, Algorithm, KdfAlgorithm, KeyAgreementAlgorithm, SignatureAlgorithm, TlsVersion,
+    AeadAlgorithm, Algorithm, KdfAlgorithm, KemAlgorithm, KeyAgreementAlgorithm,
+    SignatureAlgorithm, TlsVersion,
 };
 use crate::capability::Approval;
 use crate::peer_certificate::PeerCertificateViolation;
@@ -33,6 +34,12 @@ pub enum Family {
     Hash,
     /// Signatures, outside TLS.
     Signature,
+    /// Key encapsulation, outside TLS.
+    Kem,
+    /// Key encapsulation whose shared key leaves through a key-derivation function.
+    KemDerive,
+    /// Key encapsulation whose shared key is used directly as an AEAD key.
+    KemDirect,
 }
 
 /// Why a certificate signing request could not be produced.
@@ -310,6 +317,36 @@ pub enum CryptoError {
         /// The AEAD algorithm.
         algorithm: AeadAlgorithm,
     },
+    /// An ML-KEM encapsulation key that is not valid for the algorithm: wrong length, a
+    /// coefficient not reduced modulo q (FIPS 203 §7.2), or the module refuses it.
+    KemEncapsulationKey {
+        /// The KEM algorithm.
+        algorithm: KemAlgorithm,
+    },
+    /// An ML-KEM decapsulation key that is not valid for the algorithm: wrong length, a hash
+    /// that does not match its embedded encapsulation key (FIPS 203 §7.3), or an invalid
+    /// embedded encapsulation key.
+    KemDecapsulationKey {
+        /// The KEM algorithm.
+        algorithm: KemAlgorithm,
+    },
+    /// An ML-KEM ciphertext whose length is not the algorithm's `ciphertext_len()`.
+    KemCiphertext {
+        /// The KEM algorithm.
+        algorithm: KemAlgorithm,
+    },
+    /// A KEM key or shared key used through a different profile or options than it was made
+    /// under.
+    KemBindingMismatch {
+        /// The profile the key was made under.
+        bound: Profile,
+        /// The options the key was made under.
+        bound_options: Options,
+        /// The profile of the `Admitted` it was used through.
+        given: Profile,
+        /// The options of the `Admitted` it was used through.
+        given_options: Options,
+    },
     /// A family `assert_admitted_approved` does not check: a TLS family, which
     /// `assert_module_approves` checks, or one this backend does not walk.
     FamilyNotAdmitted(Family),
@@ -445,6 +482,24 @@ impl fmt::Display for CryptoError {
                     "the {algorithm} key has sealed 2^32 times; use a new key"
                 )
             }
+            CryptoError::KemEncapsulationKey { algorithm } => {
+                write!(f, "the {algorithm} encapsulation key was refused")
+            }
+            CryptoError::KemDecapsulationKey { algorithm } => {
+                write!(f, "the {algorithm} decapsulation key was refused")
+            }
+            CryptoError::KemCiphertext { algorithm } => {
+                write!(f, "the {algorithm} ciphertext has the wrong length")
+            }
+            CryptoError::KemBindingMismatch {
+                bound,
+                bound_options,
+                given,
+                given_options,
+            } => write!(
+                f,
+                "the key was made under the {bound} profile, with {bound_options}, not the {given} profile, with {given_options}"
+            ),
             CryptoError::FamilyNotAdmitted(family) => write!(
                 f,
                 "assert_admitted_approved does not check the {family:?} family; assert_module_approves checks the TLS families"
@@ -459,8 +514,8 @@ impl std::error::Error for CryptoError {}
 mod tests {
     use super::*;
     use crate::algorithm::{
-        AeadAlgorithm, Algorithm, KdfAlgorithm, KeyAgreementAlgorithm, KxGroup, MacAlgorithm,
-        SignatureAlgorithm, TlsSignatureScheme,
+        AeadAlgorithm, Algorithm, KdfAlgorithm, KemAlgorithm, KeyAgreementAlgorithm, KxGroup,
+        MacAlgorithm, SignatureAlgorithm, TlsSignatureScheme,
     };
     use crate::capability::Approval;
     use crate::profile::{Options, Profile};
@@ -498,10 +553,23 @@ mod tests {
                 Family::KeyAgreement,
                 Family::Aead,
                 Family::Hash,
-                Family::Signature
+                Family::Signature,
+                Family::Kem,
+                Family::KemDerive,
+                Family::KemDirect
             ]
             .map(|f| format!("{f:?}")),
-            ["Mac", "Kdf", "KeyAgreement", "Aead", "Hash", "Signature"]
+            [
+                "Mac",
+                "Kdf",
+                "KeyAgreement",
+                "Aead",
+                "Hash",
+                "Signature",
+                "Kem",
+                "KemDerive",
+                "KemDirect"
+            ]
         );
         assert_eq!(
             CryptoError::PolicyVersionUnusable {
@@ -533,7 +601,7 @@ mod tests {
             peer_certificates_match_profile: false,
             cnsa1_unclassified_nss: false,
         };
-        let table: [(CryptoError, &str); 20] = [
+        let table: [(CryptoError, &str); 24] = [
             (
                 CryptoError::EmptyProfile {
                     profile: Profile::Cnsa1,
@@ -651,6 +719,33 @@ mod tests {
                     algorithm: AeadAlgorithm::Aes256Gcm,
                 },
                 "the aes-256-gcm key has sealed 2^32 times; use a new key",
+            ),
+            (
+                CryptoError::KemEncapsulationKey {
+                    algorithm: KemAlgorithm::MlKem768,
+                },
+                "the ml-kem-768 encapsulation key was refused",
+            ),
+            (
+                CryptoError::KemDecapsulationKey {
+                    algorithm: KemAlgorithm::MlKem1024,
+                },
+                "the ml-kem-1024 decapsulation key was refused",
+            ),
+            (
+                CryptoError::KemCiphertext {
+                    algorithm: KemAlgorithm::MlKem512,
+                },
+                "the ml-kem-512 ciphertext has the wrong length",
+            ),
+            (
+                CryptoError::KemBindingMismatch {
+                    bound: Profile::Cnsa2,
+                    bound_options: Options::default(),
+                    given: Profile::Preferred,
+                    given_options: Options::default(),
+                },
+                "the key was made under the cnsa2 profile, with no options, not the preferred profile, with no options",
             ),
             (
                 CryptoError::FamilyNotAdmitted(Family::CipherSuite),

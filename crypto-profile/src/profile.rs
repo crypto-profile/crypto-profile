@@ -2,8 +2,9 @@
 //! admits. A profile is an algorithm set, not a validation claim; whether the running module is
 //! validated for it is a separate check.
 use crate::algorithm::{
-    AeadAlgorithm, Algorithm, CipherSuite as C, HashAlgorithm, KdfAlgorithm, KeyAgreementAlgorithm,
-    KxGroup as K, MacAlgorithm, SignatureAlgorithm as S, TlsSignatureScheme as T, TlsVersion as V,
+    AeadAlgorithm, Algorithm, CipherSuite as C, HashAlgorithm, KdfAlgorithm, KemAlgorithm,
+    KeyAgreementAlgorithm, KxGroup as K, MacAlgorithm, SignatureAlgorithm as S,
+    TlsSignatureScheme as T, TlsVersion as V,
 };
 use crate::capability::{Module, capability};
 use crate::error::{CryptoError, Family};
@@ -228,6 +229,10 @@ pub struct ProfileSpec {
     pub hashes: &'static [HashAlgorithm],
     /// Signature algorithms outside TLS, for `signature`; admitted through `admit`, not `resolve`.
     pub signatures: &'static [S],
+    /// Key encapsulation, outside TLS.
+    pub kems: &'static [KemAlgorithm],
+    /// Key encapsulation outputs usable directly as AEAD keys.
+    pub kem_direct: &'static [KemAlgorithm],
 }
 
 impl Profile {
@@ -254,6 +259,8 @@ impl Profile {
 /// - KDFs: every HKDF and one-step KDF in the inventory.
 /// - Key agreement: ECDH on P-384, P-521 and P-256, and X25519: every curve the backends implement.
 /// - AEADs: AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305: every AEAD the backends implement.
+/// - KEMs: ML-KEM-1024, ML-KEM-768 and ML-KEM-512: every parameter set the backends implement.
+/// - KEM direct exit: the same: every parameter set the backends implement.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384 and SHA3-256: every hash the backends
 ///   implement.
 /// - Signatures: ML-DSA-87; ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256;
@@ -329,6 +336,16 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
         AeadAlgorithm::Aes128Gcm,
         AeadAlgorithm::Chacha20Poly1305,
     ],
+    kems: &[
+        KemAlgorithm::MlKem1024,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem512,
+    ],
+    kem_direct: &[
+        KemAlgorithm::MlKem1024,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem512,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -389,6 +406,10 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
 ///   named on p. 11, preferred by ISM-1771 (p. 15) and ISM-0998 (p. 16), and required for TLS by ISM-1369 (p. 20).
 ///   AES-128 "will not be approved beyond 2030" (p. 11). ChaCha20-Poly1305 excluded: p. 6 and
 ///   ISM-0471 (p. 7).
+/// - KEMs: ML-KEM-1024 and ML-KEM-768: ISM p. 5 and p. 10, ISM-1995 (p. 10).
+///   ML-KEM-768 "will not be approved beyond 2030" (p. 10). ML-KEM-512 excluded: not named.
+/// - KEM direct exit: ML-KEM-1024 and ML-KEM-768: ISM p. 5, "encapsulating encryption session
+///   keys"; our reading is that K is the session key.
 /// - Hashes: SHA-512, SHA-384, SHA-256. "The only approved hashing algorithm for general-purpose
 ///   use is Secure Hashing Algorithm 2 (SHA-2)" (p. 6); ISM-1767 (p. 11), an output size of at
 ///   least 256 bits, "preferably SHA-384 or SHA-512". SHA-256 "will not be approved beyond 2030"
@@ -448,6 +469,8 @@ pub const PREFERRED: ProfileSpec = ProfileSpec {
         KeyAgreementAlgorithm::EcdhP256,
     ],
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+    kems: &[KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
+    kem_direct: &[KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -482,6 +505,8 @@ pub const PREFERRED: ProfileSpec = ProfileSpec {
 ///   establishment.
 /// - AEADs: AES-256-GCM. Annex B ¶1 table (p. B-1), AES "Use 256 bit keys"; the mode through
 ///   ¶8a and fn. 1 (p. 5): RFC 9151 §4 (AES-256 in GCM) and RFC 9206.
+/// - KEMs: ML-KEM-1024: CNSSP 15 (December 2024) Annex B ¶1 table (p. B-1).
+/// - No KEM direct exit: CNSSP 15 names no use of the KEM output; the silence rule (decision 0008).
 /// - Hashes: SHA-384, SHA-512, in the MAC and KDF order. Annex B ¶1 table (p. B-1), "Use SHA-384 or
 ///   SHA-512 to protect up to TOP SECRET"; Annex B governs over RFC 9206 §4's SHA-384 only, which
 ///   fn. 1 (p. 5) says "will need to be updated for CNSA 2.0". SHA3 excluded: SHA3-384 or SHA3-512
@@ -497,6 +522,8 @@ pub const CNSA2: ProfileSpec = ProfileSpec {
     kdfs: &[KdfAlgorithm::HkdfSha384, KdfAlgorithm::HkdfSha512],
     key_agreements: &[],
     aeads: &[AeadAlgorithm::Aes256Gcm],
+    kems: &[KemAlgorithm::MlKem1024],
+    kem_direct: &[],
     hashes: &[HashAlgorithm::Sha384, HashAlgorithm::Sha512],
     signatures: &[S::MlDsa87],
 };
@@ -525,6 +552,7 @@ pub const CNSA2: ProfileSpec = ProfileSpec {
 /// - AEADs: AES-256-GCM. Annex B ¶1 table (p. B-1), AES "Use 256 bit keys"; RFC 9151 §4 (AES-256
 ///   in GCM). `Options::cnsa1_unclassified_nss` does not widen it: ¶2b (p. B-2) names RSA, DH
 ///   and SHA-256 only.
+/// - No KEMs: CNSA 1.0 names no post-quantum algorithm.
 /// - Hashes: SHA-384. Annex B ¶1 table (p. B-1), "Use SHA-384 to protect up to TOP SECRET".
 ///   `Options::cnsa1_unclassified_nss` adds SHA-256 under ¶2b (p. B-2), "SHA-256 in the near
 ///   term". SHA-512 and SHA3 excluded: the edition names neither (decision 0008).
@@ -547,6 +575,8 @@ pub const CNSA1: ProfileSpec = ProfileSpec {
     kdfs: &[KdfAlgorithm::HkdfSha384],
     key_agreements: &[KeyAgreementAlgorithm::EcdhP384],
     aeads: &[AeadAlgorithm::Aes256Gcm],
+    kems: &[],
+    kem_direct: &[],
     hashes: &[HashAlgorithm::Sha384],
     signatures: &[
         S::EcdsaP384Sha384,
@@ -577,6 +607,8 @@ pub const CNSA1: ProfileSpec = ProfileSpec {
 /// - AEADs: AES-256-GCM, AES-128-GCM. TR-02102-1 Table 3.1 (p. 40), Table 3.2 (p. 42), §3.1.2
 ///   (pp. 42-43). ChaCha20-Poly1305 excluded: §3.2 (p. 44), "no dedicated stream ciphers are
 ///   recommended".
+/// - No KEMs: TR-02102-1 (2026-01) §2 (p. 26), "currently only recommends the hybrid use"; pure
+///   ML-KEM is refused.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. TR-02102-1 Table 4.1
 ///   (p. 47), "Recommended hash functions".
 /// - Signatures: RSA 4096 and 3072 with PSS. TR-02102-1 Table 5.4 (p. 52), EMSA-PSS; §5.3.1
@@ -617,6 +649,8 @@ pub const BSI: ProfileSpec = ProfileSpec {
     ],
     key_agreements: &[],
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+    kems: &[],
+    kem_direct: &[],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -665,6 +699,9 @@ pub const BSI: ProfileSpec = ProfileSpec {
 ///   800-38D), through SP 800-140C r2 §6.2 (p. 2); SP 800-131A r2 Table 1 (p. 7).
 ///   ChaCha20-Poly1305 excluded: SP 800-140C r2 §6.1 (p. 2) precludes every function not on the
 ///   §6.2 list.
+/// - KEMs: ML-KEM-1024, ML-KEM-768 and ML-KEM-512: IG D.S Scenario 1 (19 August 2026 edition,
+///   p. 223); SP 800-140D list §6.2.10.
+/// - KEM direct exit: the same: SP 800-227 §4.1 step 5 and §4.3.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. CMVP SP 800-140C list
 ///   §6.2.4.1 (FIPS 180-4) and §6.2.4.2 (FIPS 202), through SP 800-140C r2 §6.2 (p. 2); SP
 ///   800-131A r2 Table 8 (pp. 18-19); IG C.C Resolution 1 (p. 138), SHA-3 "as the standalone
@@ -734,6 +771,16 @@ pub const FIPS1403: ProfileSpec = ProfileSpec {
         KeyAgreementAlgorithm::EcdhP256,
     ],
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+    kems: &[
+        KemAlgorithm::MlKem1024,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem512,
+    ],
+    kem_direct: &[
+        KemAlgorithm::MlKem1024,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem512,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -779,6 +826,7 @@ pub const FIPS1403: ProfileSpec = ProfileSpec {
 ///   IG D.8 Scenario X1 (p. 241). X25519 excluded: not in Table 24.
 /// - AEADs: AES-256-GCM, AES-128-GCM. Annex A (pp. 1, 3): AES, SP 800-38D; IV rules, FIPS 140-2
 ///   IG A.5. ChaCha20-Poly1305 excluded: Annex A.
+/// - No KEMs: Annex A and Annex D name no ML-KEM.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. Annex A (p. 2), FIPS 180-4
 ///   and FIPS 202; FIPS 140-2 IG A.11 Resolution 1 (p. 216), SHA-3 "as the standalone functions".
 /// - Signatures: ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256; RSA 4096,
@@ -835,6 +883,8 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
         KeyAgreementAlgorithm::EcdhP256,
     ],
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+    kems: &[],
+    kem_direct: &[],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -975,6 +1025,10 @@ pub struct AdmittedSelection {
     pub hashes: Vec<HashAlgorithm>,
     /// Signature algorithms.
     pub signatures: Vec<S>,
+    /// Key encapsulation.
+    pub kems: Vec<KemAlgorithm>,
+    /// Key encapsulation outputs usable directly as AEAD keys.
+    pub kem_direct: Vec<KemAlgorithm>,
     /// Entries unavailable on the module line, in family and preference order.
     pub excluded: Vec<Algorithm>,
 }
@@ -1005,6 +1059,8 @@ fn select_admitted_with(
     }
     let mut key_agreements = spec.key_agreements.to_vec();
     let mut aeads = spec.aeads.to_vec();
+    let mut kems = spec.kems.to_vec();
+    let mut kem_direct = spec.kem_direct.to_vec();
     let mut excluded = Vec::new();
     retain_available(&mut macs, Algorithm::Mac, &available, &mut excluded);
     retain_available(&mut kdfs, Algorithm::Kdf, &available, &mut excluded);
@@ -1022,6 +1078,13 @@ fn select_admitted_with(
         &available,
         &mut excluded,
     );
+    retain_available(&mut kems, Algorithm::Kem, &available, &mut excluded);
+    retain_available(
+        &mut kem_direct,
+        Algorithm::KemDirect,
+        &available,
+        &mut excluded,
+    );
     AdmittedSelection {
         macs,
         kdfs,
@@ -1029,6 +1092,8 @@ fn select_admitted_with(
         aeads,
         hashes,
         signatures,
+        kems,
+        kem_direct,
         excluded,
     }
 }
@@ -1384,6 +1449,8 @@ mod tests {
             aeads: &[],
             hashes: &[],
             signatures: &[],
+            kems: &[],
+            kem_direct: &[],
         };
         let empty = |category| {
             Err(CryptoError::EmptyProfile {
@@ -1804,6 +1871,8 @@ mod tests {
                 aeads: vec![],
                 hashes: vec![],
                 signatures: vec![],
+                kems: vec![],
+                kem_direct: vec![],
                 excluded: vec![],
             }
         );
@@ -1826,6 +1895,8 @@ mod tests {
             Algorithm::Hash(H::Sha3_512),
             Algorithm::Signature(S::MlDsa87),
             Algorithm::Signature(S::Rsa3072Sha384Pss),
+            Algorithm::Kem(KemAlgorithm::MlKem512),
+            Algorithm::KemDirect(KemAlgorithm::MlKem1024),
         ];
         assert_eq!(
             select_admitted_with(Profile::Fips1403, &FIPS1403, Options::default(), |a| {
@@ -1853,6 +1924,8 @@ mod tests {
                     S::Rsa3072Sha384,
                     S::Rsa2048Sha384,
                 ],
+                kems: vec![KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
+                kem_direct: vec![KemAlgorithm::MlKem768, KemAlgorithm::MlKem512],
                 excluded: lacking.to_vec(),
             }
         );

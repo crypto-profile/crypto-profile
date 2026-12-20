@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The `kem` module, on both backends, with `EncapsulationKey`, `DecapsulationKey`, `EphemeralDecapsulationKey` and `SharedKey`: ML-KEM (FIPS 203) key generation, encapsulation and decapsulation under a profile (#34, decision 0021). The shared secret never leaves the crate: `SharedKey::derive` runs `kdf::derive` with it as the secret, and `SharedKey::into_aead_key` makes it an AEAD key (AES-256-GCM and ChaCha20-Poly1305 take it whole, AES-128-GCM its first 16 bytes). Keys and shared keys are bound to the profile and options of the `Admitted` they were made under. The crate runs the FIPS 203 §7.2 check on every imported encapsulation key and the §7.3 check on every imported decapsulation key (`docs/usage.md` §20, `docs/profiles.md` section 16).
+- `KemAlgorithm`, with `MlKem512`, `MlKem768` and `MlKem1024`.
+- `Algorithm::Kem`, `Algorithm::KemDerive` and `Algorithm::KemDirect`: the capability cells of the KEM and of its two exits. `Kem` is `Approved` on every build, `KemDerive` on 4.x only, and `KemDirect` is `Unverified` on every build. The cells total 72 (`docs/profiles.md` section 6).
+- `Family::Kem`, `Family::KemDerive` and `Family::KemDirect`, for `assert_admitted_approved`, walked only when the caller names them.
+- `ProfileSpec::kems` and `ProfileSpec::kem_direct`.
+- `AdmittedSelection::kems` and `AdmittedSelection::kem_direct`.
+- `Admitted::kems`, `Admitted::kem_direct`, `Admitted::admit_kem` and `Admitted::admit_kem_direct`.
+- `CryptoError::KemEncapsulationKey`, `CryptoError::KemDecapsulationKey`, `CryptoError::KemCiphertext` and `CryptoError::KemBindingMismatch`.
+- `Condition::KemEphemeralSingleUse`, the 4.x condition that an ephemeral ML-KEM key pair serves one key establishment (SP 800-227 RS6). `kem::EphemeralDecapsulationKey::decapsulate` consumes the key (decision 0020 §7).
+- `test_support::kem_shared_secret`, under the `test-support` feature, returns a `SharedKey`'s secret for the conformance suite; enabling `test-support` outside test builds exposes it.
+
 ### Fixed
 
 - Bump `rustls` from 0.23.46 to 0.23.48 on both backends (#112), so consumers take 0.23.47's TLS 1.3 early-data fix: a server accepting early data did not check that `EndOfEarlyData` ended its record, so a following message was accepted at the wrong encryption level (an additional case of GHSA-2mjx-qc3c-rqvc). The crate does not enable early data, but a consumer's own `ServerConfig` can. 0.23.47 also refuses a QUIC `NewSessionTicket` with `max_early_data_size` 0 (RFC 9001 §4.6.1), and deprecates `quic::Connection::read_hs` for `read_hs_in_space`, which refuses a handshake message split across packet number spaces. 0.23.48's new built-in key-exchange order does not apply: the provider takes its order from `tls::Policy`. Behavior change: a write that would take a connection past its suite's confidentiality limit, where rustls closes it (TLS 1.2 records, early data), now fails with `Error::EncryptError`, as `io::ErrorKind::InvalidData` from `Writer::write`, instead of being dropped silently after `close_notify`. `rustls::quic::ClientConnection::new` and `ServerConnection::new` refuse a configuration whose provider lacks `TLS13_AES_128_GCM_SHA256`, which RFC 9001 (§5, §5.2) fixes for Initial packets, with `Error::General("a QUIC-compatible TLS13_AES_128_GCM_SHA256 is required for initial packets")`. Under `cnsa2` and `cnsa1`, which admit only `TLS13_AES_256_GCM_SHA384` at TLS 1.3, QUIC no longer starts; TLS over TCP is unaffected (`docs/usage.md` §5, `docs/profiles.md` §4 item 29). A QUIC deployment needs a policy that admits AES-128-GCM.

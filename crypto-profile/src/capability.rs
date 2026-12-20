@@ -123,6 +123,9 @@ pub enum Condition {
     GcmTls13Records,
     /// The module draws each AES-GCM IV from its DRBG inside the seal (IG C.H Scenario 2).
     GcmRandomIv,
+    /// An ephemeral ML-KEM key pair is used for one key establishment only and destroyed as soon
+    /// as possible (SP 800-227).
+    KemEphemeralSingleUse,
 }
 
 /// A condition on one cell, with the security-policy text that imposes it.
@@ -181,11 +184,14 @@ struct Policy {
     gcm_random_iv: &'static str,
     tls12_ems: &'static str,
     one_step: &'static str,
+    kem: &'static str,
+    kem_derive: Approval,
     ecdh_in_tls: &'static [Handling],
     ems: &'static [Handling],
     tls12_records: &'static [Handling],
     tls13_records: &'static [Handling],
     random_iv: &'static [Handling],
+    kem_ephemeral: &'static [Handling],
 }
 
 const P5314: Policy = Policy {
@@ -198,6 +204,8 @@ const P5314: Policy = Policy {
     gcm_random_iv: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 8 (AES-GCM: IV Generation Internal, IV Generation Mode 8.2.2, Key Length 128, 256); §2.7 GCM IV, Scenario 2, pp. 18-19 (EVP_aead_aes_128_gcm_randnonce, EVP_aead_aes_256_gcm_randnonce)",
     tls12_ems: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 10 (KDF TLS (CVL), SP 800-135: TLS v1.0/1.1, v1.2, no TLS v1.2 KDF RFC7627) and Table 8, p. 12 (TLS KDF using non-extended master secret: not allowed), though Table 12 (Approved Services), p. 25, lists Key Derivation with TLS KDF; FIPS 140-3 IG D.Q (April 9, 2026 edition, p. 205): the TLS 1.2 KDF shall use the extended master secret (RFC 7627), and a version not tested by the CAVP shall not be used in the approved mode; IG 2.4.B item 6 (p. 31) denotes that test separately, as TLS v1.2 KDF RFC7627",
     one_step: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 10 (KDA OneStep SP800-56Cr2; the row names no hash); its first certificate, A6288, lists SHA2-256, SHA2-384 and SHA2-512 among the auxiliary functions",
+    kem: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024); Table 9, pp. 14-15 (Key Generation with ML-KEM; Encapsulation/Decapsulation with ML-KEM, FIPS 203 Sections 7.2 and 7.3, IG D.S Scenario 1); Table 12 (Approved Services), pp. 24 and 26",
+    kem_derive: Approval::Unverified,
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -224,6 +232,7 @@ const P5314: Policy = Policy {
         condition: Condition::GcmRandomIv,
         source: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), §2.7 GCM IV, p. 18: \"The GCM shall only be used in the context of the AES-GCM encryption executing under each scenario, and using the referenced APIs\"",
     }],
+    kem_ephemeral: &[],
 };
 
 const P5298: Policy = Policy {
@@ -236,6 +245,8 @@ const P5298: Policy = Policy {
     gcm_random_iv: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 8 (AES-GCM: IV Generation Internal, IV Generation Mode 8.2.2, Key Length 128, 256); §2.7 GCM IV, Scenario 2, p. 19 (EVP_aead_aes_128_gcm_randnonce, EVP_aead_aes_256_gcm_randnonce)",
     tls12_ems: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 10 (KDF TLS (CVL), SP 800-135: TLS v1.0/1.1, v1.2, no TLS v1.2 KDF RFC7627) and Table 8, p. 12 (TLS KDF using non-extended master secret: not allowed), though Table 12 (Approved Services), p. 26, lists Key Derivation with TLS KDF; FIPS 140-3 IG D.Q (April 9, 2026 edition, p. 205): the TLS 1.2 KDF shall use the extended master secret (RFC 7627), and a version not tested by the CAVP shall not be used in the approved mode; IG 2.4.B item 6 (p. 31) denotes that test separately, as TLS v1.2 KDF RFC7627",
     one_step: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 10 (KDA OneStep SP800-56Cr2; the row names no hash); its first certificate, A6176, lists SHA2-256, SHA2-384 and SHA2-512 among the auxiliary functions",
+    kem: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024); Table 9, pp. 14-15 (Key Generation with ML-KEM; Encapsulation/Decapsulation with ML-KEM, FIPS 203 Sections 7.2 and 7.3, IG D.S Scenario 1); Table 12 (Approved Services), pp. 25 and 27",
+    kem_derive: Approval::Unverified,
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -262,6 +273,7 @@ const P5298: Policy = Policy {
         condition: Condition::GcmRandomIv,
         source: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), §2.7 GCM IV, p. 18: \"The GCM shall only be used in the context of the AES-GCM encryption executing under each scenario, and using the referenced APIs\"",
     }],
+    kem_ephemeral: &[],
 };
 
 const P5596: Policy = Policy {
@@ -274,6 +286,10 @@ const P5596: Policy = Policy {
     gcm_random_iv: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 5, p. 8 (AES-GCM: IV Generation Internal, IV Generation Mode 8.2.2, Key Length 128, 256); §2.7 GCM IV, Scenario 2, pp. 20-21 (EVP_aead_aes_128_gcm_randnonce, EVP_aead_aes_256_gcm_randnonce)",
     tls12_ems: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 5, p. 10 (KDF TLS (CVL), SP 800-135: TLS v1.0/1.1, v1.2, no TLS v1.2 KDF RFC7627) and Table 8, p. 14 (TLS KDF using non extended master secret: not allowed), though Table 14 (Approved Services), p. 32, lists TLS KDF Key Derivation; FIPS 140-3 IG D.Q (August 19, 2026 edition, p. 220): the TLS 1.2 KDF shall use the extended master secret (RFC 7627), and a version not tested by the CAVP shall not be used in the approved mode; IG 2.4.B item 6 (p. 45) denotes that test separately, as TLS v1.2 KDF RFC7627",
     one_step: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 5, p. 10 (KDA OneStep SP800-56Cr2; the rows name no hash); A7903, which the second row lists first, lists SHA2-256, SHA2-384 and SHA2-512 among the auxiliary functions",
+    kem: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 5, p. 11 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024, with Encapsulation Key Check and Decapsulation Key Check); Table 9, pp. 15-16 (Key Generation, Key Encapsulation and Key Decapsulation with ML-KEM, IG D.S Scenario 1); Table 14 (Approved Services), pp. 27-28",
+    kem_derive: Approval::Approved {
+        source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 19 (SSP Table 1), p. 49: the ML-KEM Shared Secret Key is used by HKDF Key Derivation and Key Derivation with KDA OneStep",
+    },
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -300,6 +316,10 @@ const P5596: Policy = Policy {
         condition: Condition::GcmRandomIv,
         source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), §2.7 GCM IV, p. 20: \"The GCM shall only be used in the context of the AES-GCM encryption executing under each scenario, and using the referenced APIs\"",
     }],
+    kem_ephemeral: &[Handling {
+        condition: Condition::KemEphemeralSingleUse,
+        source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), §2.7, p. 23, [SP 800-227 RS6]: if an application uses an ephemeral key pair, it uses the key pair for only one execution of key-establishment via a KEM and destroys it as soon as possible",
+    }],
 };
 
 const P5595: Policy = Policy {
@@ -312,6 +332,10 @@ const P5595: Policy = Policy {
     gcm_random_iv: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 5, p. 10 (AES-GCM: IV Generation Internal, IV Generation Mode 8.2.2, Key Length 128, 256); §2.7 GCM IV, Scenario 2, p. 28 (EVP_aead_aes_128_gcm_randnonce, EVP_aead_aes_256_gcm_randnonce)",
     tls12_ems: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 5, p. 14 (KDF TLS (CVL), SP 800-135: TLS v1.0/1.1, v1.2, no TLS v1.2 KDF RFC7627) and Table 8, p. 18 (TLS KDF using non extended master secret: not allowed), though Table 14 (Approved Services), p. 40, lists TLS KDF Key Derivation; FIPS 140-3 IG D.Q (August 19, 2026 edition, p. 220): the TLS 1.2 KDF shall use the extended master secret (RFC 7627), and a version not tested by the CAVP shall not be used in the approved mode; IG 2.4.B item 6 (p. 45) denotes that test separately, as TLS v1.2 KDF RFC7627",
     one_step: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 5, p. 13 (KDA OneStep SP800-56Cr2, the row whose first certificate is A7856: Auxiliary Function Name lists SHA2-256, SHA2-384 and SHA2-512)",
+    kem: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 5, p. 14 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024, with Encapsulation Key Check and Decapsulation Key Check); Table 9, pp. 20-21 (Key Generation, Key Encapsulation and Key Decapsulation with ML-KEM, IG D.S Scenario 1); Table 14 (Approved Services), pp. 34-35",
+    kem_derive: Approval::Approved {
+        source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 19 (SSP Table 1), p. 59: the ML-KEM Shared Secret Key is used by HKDF Key Derivation and Key Derivation with KDA OneStep",
+    },
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -337,6 +361,10 @@ const P5595: Policy = Policy {
     random_iv: &[Handling {
         condition: Condition::GcmRandomIv,
         source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), §2.7 GCM IV, p. 28: \"The GCM shall only be used in the context of the AES-GCM encryption executing under each scenario, and using the referenced APIs\"",
+    }],
+    kem_ephemeral: &[Handling {
+        condition: Condition::KemEphemeralSingleUse,
+        source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), §2.7, p. 31, [SP 800-227 RS6]: if an application uses an ephemeral key pair, it uses the key pair for only one execution of key-establishment via a KEM and destroys it as soon as possible",
     }],
 };
 
@@ -485,6 +513,9 @@ pub const fn capability(m: Module, a: Algorithm) -> Capability {
             ),
             AeadAlgorithm::Chacha20Poly1305 => (true, no),
         },
+        Algorithm::Kem(_) => (true, Approval::Approved { source: p.kem }),
+        Algorithm::KemDerive(_) => (true, p.kem_derive),
+        Algorithm::KemDirect(_) => (true, Approval::Unverified),
     };
     Capability {
         available,
@@ -526,12 +557,15 @@ pub const fn handling(m: Module, a: Algorithm) -> &'static [Handling] {
             AeadAlgorithm::Aes128Gcm | AeadAlgorithm::Aes256Gcm => p.random_iv,
             AeadAlgorithm::Chacha20Poly1305 => &[],
         },
+        Algorithm::Kem(_) => p.kem_ephemeral,
         Algorithm::Signature(_)
         | Algorithm::Scheme(_)
         | Algorithm::Hash(_)
         | Algorithm::Mac(_)
         | Algorithm::Kdf(_)
-        | Algorithm::KeyAgreement(_) => &[],
+        | Algorithm::KeyAgreement(_)
+        | Algorithm::KemDerive(_)
+        | Algorithm::KemDirect(_) => &[],
     }
 }
 
@@ -806,6 +840,13 @@ mod tests {
                     ) => p.gcm_tls13,
                     Algorithm::Cipher(_) => p.gcm_tls12,
                     Algorithm::Aead(_) => p.gcm_random_iv,
+                    Algorithm::Kem(_) => p.kem,
+                    Algorithm::KemDerive(_) => {
+                        let Approval::Approved { source } = p.kem_derive else {
+                            panic!("{m:?} {a:?}")
+                        };
+                        source
+                    }
                     Algorithm::Kdf(
                         KdfAlgorithm::OneStepSha256
                         | KdfAlgorithm::OneStepSha384
@@ -950,6 +991,105 @@ mod tests {
     }
 
     #[test]
+    fn kem_cell_totals() {
+        for (m, want) in [
+            (M4S, (55, 10, 7)),
+            (M4D, (55, 10, 7)),
+            (M3D, (50, 12, 10)),
+            (M3S, (48, 14, 10)),
+        ] {
+            let mut got = (0, 0, 0);
+            for a in Algorithm::all() {
+                match capability(m, a).approval {
+                    Approval::Approved { .. } => got.0 += 1,
+                    Approval::NotApproved { .. } => got.1 += 1,
+                    Approval::Unverified => got.2 += 1,
+                    Approval::AlgorithmTested { cavp } => panic!("{m:?} {a:?} cites {cavp}"),
+                }
+            }
+            assert_eq!(got, want, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn kem_sources_name_their_policy_pages() {
+        for (m, kem, ephemeral) in [
+            (
+                M3S,
+                [
+                    "Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024)",
+                    "Table 9, pp. 14-15",
+                    "Table 12 (Approved Services), pp. 24 and 26",
+                    "IG D.S Scenario 1",
+                ],
+                None,
+            ),
+            (
+                M3D,
+                [
+                    "Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024)",
+                    "Table 9, pp. 14-15",
+                    "Table 12 (Approved Services), pp. 25 and 27",
+                    "IG D.S Scenario 1",
+                ],
+                None,
+            ),
+            (
+                M4S,
+                [
+                    "Table 5, p. 11 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024, with Encapsulation Key Check and Decapsulation Key Check)",
+                    "Table 9, pp. 15-16",
+                    "Table 14 (Approved Services), pp. 27-28",
+                    "IG D.S Scenario 1",
+                ],
+                Some("§2.7, p. 23"),
+            ),
+            (
+                M4D,
+                [
+                    "Table 5, p. 14 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024, with Encapsulation Key Check and Decapsulation Key Check)",
+                    "Table 9, pp. 20-21",
+                    "Table 14 (Approved Services), pp. 34-35",
+                    "IG D.S Scenario 1",
+                ],
+                Some("§2.7, p. 31"),
+            ),
+        ] {
+            let p = policy(m);
+            assert!(p.kem.starts_with(cert(m)), "{m:?}");
+            for part in kem {
+                assert!(p.kem.contains(part), "{m:?}: {part}");
+            }
+            match ephemeral {
+                None => {
+                    assert!(p.kem_ephemeral.is_empty(), "{m:?}");
+                    assert_eq!(p.kem_derive, Approval::Unverified, "{m:?}");
+                }
+                Some(page) => {
+                    let [h] = p.kem_ephemeral else {
+                        panic!("{m:?}")
+                    };
+                    assert_eq!(h.condition, Condition::KemEphemeralSingleUse);
+                    assert!(
+                        h.source.starts_with(cert(m)) && h.source.contains(page),
+                        "{m:?}"
+                    );
+                    assert!(h.source.contains("SP 800-227 RS6"), "{m:?}");
+                    let Approval::Approved { source } = p.kem_derive else {
+                        panic!("{m:?}")
+                    };
+                    assert!(source.starts_with(cert(m)), "{m:?}");
+                    assert!(
+                        source.contains("HKDF Key Derivation and Key Derivation with KDA OneStep"),
+                        "{m:?}"
+                    );
+                    assert!(source.contains("Table 19 (SSP Table 1)"), "{m:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unverified_is_never_approved() {
         assert!(!Approval::Unverified.is_approved());
         assert!(!Approval::AlgorithmTested { cavp: "A7855" }.is_approved());
@@ -979,12 +1119,14 @@ mod tests {
             FourXOnly,
             /// NotApproved on #5314, Approved elsewhere.
             StaticThreeXNotApproved,
+            /// Approved on 4.x, available and Unverified on 3.x.
+            FourXApprovedThreeXUnverified,
         }
         use K::{
-            Approved as Y, FourXOnly as F, NotApproved as N, StaticThreeXNotApproved as E,
-            Unverified as U,
+            Approved as Y, FourXApprovedThreeXUnverified as V, FourXOnly as F, NotApproved as N,
+            StaticThreeXNotApproved as E, Unverified as U,
         };
-        let expected: [(Algorithm, K); 63] = [
+        let expected: [(Algorithm, K); 72] = [
             (A::Signature(S::MlDsa87), F),
             (A::Signature(S::EcdsaP256Sha256), Y),
             (A::Signature(S::EcdsaP384Sha384), Y),
@@ -1048,6 +1190,15 @@ mod tests {
             (A::Aead(AeadAlgorithm::Aes128Gcm), Y),
             (A::Aead(AeadAlgorithm::Aes256Gcm), Y),
             (A::Aead(AeadAlgorithm::Chacha20Poly1305), N),
+            (A::Kem(KemAlgorithm::MlKem512), Y),
+            (A::Kem(KemAlgorithm::MlKem768), Y),
+            (A::Kem(KemAlgorithm::MlKem1024), Y),
+            (A::KemDerive(KemAlgorithm::MlKem512), V),
+            (A::KemDerive(KemAlgorithm::MlKem768), V),
+            (A::KemDerive(KemAlgorithm::MlKem1024), V),
+            (A::KemDirect(KemAlgorithm::MlKem512), U),
+            (A::KemDirect(KemAlgorithm::MlKem768), U),
+            (A::KemDirect(KemAlgorithm::MlKem1024), U),
         ];
         assert_eq!(expected.len(), Algorithm::all().len());
         assert!(
@@ -1071,6 +1222,8 @@ mod tests {
                         K::NotApproved
                     }
                     (K::StaticThreeXNotApproved, _, _) => K::Approved,
+                    (K::FourXApprovedThreeXUnverified, ModuleLine::AwsLcFips3, _) => K::Unverified,
+                    (K::FourXApprovedThreeXUnverified, ModuleLine::AwsLcFips4, _) => K::Approved,
                     (other, _, _) => *other,
                 };
                 assert_eq!(got, want, "{m:?} {a:?}");
@@ -1083,6 +1236,12 @@ mod tests {
         use Algorithm as A;
         use CipherSuite as C;
         use Condition as D;
+        let kem_ephemeral = |m: Module| -> &'static [Condition] {
+            match m.line {
+                ModuleLine::AwsLcFips3 => &[],
+                ModuleLine::AwsLcFips4 => &[D::KemEphemeralSingleUse],
+            }
+        };
         let expected: [(Algorithm, &[Condition]); 10] = [
             (
                 A::Kx(KxGroup::Secp256r1),
@@ -1118,6 +1277,7 @@ mod tests {
                 let got: Vec<Condition> = handling(m, a).iter().map(|h| h.condition).collect();
                 let want: &[Condition] = match a {
                     A::Aead(AeadAlgorithm::Aes256Gcm) => &[D::GcmRandomIv],
+                    A::Kem(_) => kem_ephemeral(m),
                     _ => expected
                         .iter()
                         .find(|(b, _)| *b == a)

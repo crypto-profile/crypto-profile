@@ -64,15 +64,15 @@ The crate never claims:
 
 **The 4.x modules**, static and dynamic, are validated: certificates #5596 and #5595, 2026-11-19, AWS-LC FIPS 4.0.0. Each build's cells cite its own security policy and pages ([decision 0020](decisions/0020-4x-security-policies-and-handling.md)). Both test the same operational environments as 3.x on Amazon Linux 2023, adding c7a.metal (AMD EPYC Genoa): #5596 and #5595 security policies, Table 3 (p. 7 and p. 9).
 
-Per build, of the 63 cells:
+Per build, of the 72 cells:
 
 | | Approved | NotApproved | Unverified |
 |---|---|---|---|
-| 4.x, static and dynamic | 49 | 10 | 4 |
-| 3.x dynamic | 47 | 12 | 4 |
-| 3.x static | 45 | 14 | 4 |
+| 4.x, static and dynamic | 55 | 10 | 7 |
+| 3.x dynamic | 50 | 12 | 10 |
+| 3.x static | 48 | 14 | 10 |
 
-- 4.x has every 3.x dynamic verdict, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
+- 4.x has every 3.x dynamic verdict except `KemDerive`, which is `Unverified` on 3.x and `Approved` on 4.x, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
 - On 3.x static, Ed25519, as a key and as a scheme, is `NotApproved` ([decision 0015](decisions/0015-signatures.md)).
 - `NotApproved` on every module:
   - TLS 1.2 ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md));
@@ -80,6 +80,7 @@ Per build, of the 63 cells:
   - ECDH outside TLS;
   - X25519, as a TLS group and in key agreement.
 - `Unverified` on every module: TLS 1.3 and the three hybrid groups. The certificate alone does not settle them, and an integrator can assess the composition (decision 0020 §§3-4).
+- `Unverified` for ML-KEM's exits: `KemDirect` on every module, and `KemDerive` on 3.x, whose SSP table names no user of the shared secret. `KemDerive` is `Approved` on 4.x, whose table names HKDF and KDA OneStep ([decision 0021](decisions/0021-ml-kem.md)). `Kem` is `Approved` on every module.
 
 No cell is `AlgorithmTested`; the variant stays for a module with CAVP certificates and no security policy ([decision 0004](decisions/0004-algorithm-tested.md)). Neither `AlgorithmTested` nor `Unverified` is ever treated as approved (`Approval::is_approved`).
 
@@ -87,7 +88,8 @@ No cell is `AlgorithmTested`; the variant stays for a module with CAVP certifica
 - the NIST-curve TLS groups: an application that implements TLS, and ephemeral keys from the module's key pair generation;
 - TLS 1.2: the extended master secret;
 - the AES-GCM suites: TLS 1.2 records through the module's TLS 1.2 GCM implementation (IG C.H Scenario 1), TLS 1.3 records through its TLS 1.3 one (Scenario 5);
-- AES-GCM outside TLS: the IV drawn inside the module's seal (Scenario 2).
+- AES-GCM outside TLS: the IV drawn inside the module's seal (Scenario 2);
+- ML-KEM on 4.x (`Condition::KemEphemeralSingleUse`): an ephemeral key pair is used for one key establishment and destroyed (SP 800-227 RS6, #5596 §2.7 p. 23, #5595 §2.7 p. 31). `kem::EphemeralDecapsulationKey::decapsulate` consumes the key, which a `compile_fail` doc test pins.
 
 It does not list conditions the crate leaves to rustls's design (abort or re-key at IV-counter exhaustion; new keys after power loss, since session keys live in memory only) or that fall on a cell the certificate does not settle (ML-KEM's "remaining steps", which in TLS 1.3 are the `Unverified` key schedule).
 
@@ -98,7 +100,9 @@ It does not list conditions the crate leaves to rustls's design (abort or re-key
 - anything the module's own evidence lacks: the TLS 1.2 RFC 7627 test, the TLS 1.3 KDF CVL, a hybrid claim;
 - an operating environment outside a certificate's tested list;
 - SSPs loaded from outside the module, which each certificate's caveat excludes ("No assurance of minimum security of SSPs ... that are externally loaded");
-- an integrator's assessment of a composition, such as TLS 1.3 or the hybrids.
+- an integrator's assessment of a composition, such as TLS 1.3 or the hybrids;
+- RM3 (#5596 §2.7 p. 23, #5595 §2.7 p. 31; SP 800-227 §4.2 item 1, p. 18): assurance that the owner of an external static ML-KEM encapsulation key holds its decapsulation key. It is not a `handling` entry, because the crate cannot meet it. Obtain it before you encapsulate to a key you did not generate ([profiles](profiles.md), section 4, item 37);
+- RM4 and RM5 (#5596 §2.7 p. 23, #5595 §2.7 p. 31): that the module runs in no operating environment "using tools such as ptrace, gdb, strace, ftrace, systemtap, or userspace live patching", and channel integrity, which "is the responsibility of the calling application". Both are the integrator's ([profiles](profiles.md), section 4, item 38).
 
 QUIC packet protection seals AES-GCM under a nonce the caller builds, which meets no GCM scenario of either line's policy. It is a named residual ([profiles](profiles.md), section 4).
 
@@ -259,13 +263,15 @@ The 3.x backend compiles aws-lc-fips-sys 0.13.17, which bundles AWS-LC 3.6.0 sou
 
 ## 11. Secret-handling residuals
 
-The crate holds secret material in zeroizing buffers that are sized at allocation and never grow. A `signature::KeyPair` holds the module's parsed key and no copy of its encoding; `KeyPair::to_pkcs8_der` encodes it on each call into a `Zeroizing` buffer the caller owns ([decision 0015](decisions/0015-signatures.md)). aws-lc wipes its own allocations, the key structure among them, when it frees them, unless an application has installed its own allocator (`aws-lc-fips-sys-0.14.4/aws-lc/crypto/mem.c:224-248`). Three places fall outside that, and a contributor must not widen them:
+The crate holds secret material in zeroizing buffers that are sized at allocation and never grow. A `signature::KeyPair` holds the module's parsed key and no copy of its encoding; `KeyPair::to_pkcs8_der` encodes it on each call into a `Zeroizing` buffer the caller owns ([decision 0015](decisions/0015-signatures.md)). aws-lc wipes its own allocations, the key structure among them, when it frees them, unless an application has installed its own allocator (`aws-lc-fips-sys-0.14.4/aws-lc/crypto/mem.c:224-248`). These places fall outside that, and a contributor must not widen them:
 
 - **Keys handed to rustls.** A `PrivateKeyDer` passed to `tls::load_private_key`, or to a rustls configuration, is rustls's to hold and drop; so is the copy of a `tls::CertificateKey`'s PKCS#8 encoding that `Resolved::certified_key` loads. A caller that copies `to_pkcs8_der()` out of its `Zeroizing` buffer owns that copy.
 - **HMAC key state.** An `hmac::Key` holds the module's HMAC context, which `HMAC_CTX_cleanup` clears with `OPENSSL_cleanse` when the key drops (`aws-lc-fips-sys-0.14.4/aws-lc/crypto/fipsmodule/hmac/hmac.c:331-334`; 0.13.17 `:310-313`). aws-lc-rs builds that context on the stack and moves it into its key (`aws-lc-rs-1.19.0/src/hmac.rs:304-321`), and `hmac::Key::new` moves it again; each move can leave a copy of the keyed hash state, which nothing clears. The slice passed to `hmac::Key::new` stays the caller's.
 - **HKDF inside the module.** `kdf::derive` returns a `kdf::DerivedKey` that is `Zeroizing` from allocation. aws-lc-rs copies the secret into a buffer it wipes on drop (`aws-lc-rs-1.19.0/src/hkdf.rs:181`, `:293`), and the pseudorandom key exists only inside the module's one-shot `HKDF()`. SP 800-56C Rev. 2 §5 requires that key to "be destroyed (along with all other sensitive, locally stored data) after its use" (p. 20). The 4.x module meets that: `HKDF()` calls `OPENSSL_cleanse` on it on every exit (`aws-lc-fips-sys-0.14.4/aws-lc/crypto/fipsmodule/hkdf/hkdf.c:50`). The 3.x module does not: `HKDF()` returns with it still in a stack buffer it never cleanses (`aws-lc-fips-sys-0.13.17/aws-lc/crypto/fipsmodule/hkdf/hkdf.c:32-56`), and the crate cannot fix that without changing the validated module. aws-lc-rs copies the salt and `info` into buffers it does not wipe (`aws-lc-rs-1.19.0/src/hkdf.rs:132`, `:440-465`). SP 800-56C Rev. 2 §5.1 and RFC 5869 §3.1 allow a secret salt, but this crate supports only a non-secret salt and a non-secret `info`: put no secret in either. The secret slice stays the caller's.
 
 - **The ECDH shared secret inside the module.** `ecdh`'s `agree` hands the shared secret Z straight to `kdf`, and no function returns it. The module's `pkey_ec_derive` leaves Z in a stack buffer it never cleanses, on both lines (`aws-lc-fips-sys-0.14.4/aws-lc/crypto/fipsmodule/evp/p_ec.c:144-175`; 0.13.17 `:145-176`), and aws-lc-rs 1.17.4 frees an unwiped heap copy on the 3.x line (`aws-lc-rs-1.17.4/src/evp_pkey.rs:532-540`); 1.19.0 wipes its copy. SP 800-56A Rev. 3 §5.8 requires each copy of Z to be "destroyed immediately following its use" (p. 53); the crate cannot fix the module's copies ([decision 0011](decisions/0011-ecdh-and-one-step-kdf.md)). The crate treats the one-step KDF's `fixed_info` as non-secret: put no secret in it. The `test-support` feature adds `test_support::ecdh_shared_secret`, which returns Z: enabling `test-support` outside test builds exposes the raw shared secret, so a production dependency graph must not enable it. A static key's private scalar is cleansed by the module when the key drops; the slice passed to `StaticKey::from_scalar` or `from_pkcs8_der` stays the caller's.
+
+- **ML-KEM keys and the shared key.** A `kem::SharedKey` holds K in a 32-byte `Zeroizing` buffer on the heap, allocated once and copied from aws-lc-rs's `SharedSecret`, which wipes its own buffer on drop (`aws-lc-rs-1.19.0/src/kem.rs:530-542`); K moves with the `SharedKey` only as a pointer. A `kem::DecapsulationKey` holds the module's key and its expanded encoding in a `Zeroizing` buffer; `kem::EphemeralDecapsulationKey` holds the module's key only and never marshals its encoding out of the module. When the module's `EVP_PKEY_encapsulate` or `EVP_PKEY_decapsulate` fails, aws-lc-rs returns without wiping the shared-secret buffer it gave the module and frees it (`aws-lc-rs-1.19.0/src/kem.rs:325-344`, `:402-420`), so what the module wrote there before failing stays in freed memory; the crate cannot reach that buffer. The `test-support` feature adds `test_support::kem_shared_secret`, which returns K: enabling `test-support` outside test builds exposes it, so a production dependency graph must not enable it. The slices passed to `EncapsulationKey::from_bytes` and `DecapsulationKey::from_bytes` stay the caller's.
 
 - **AEAD keys and per-call state.** An `aead::Key` holds its key schedule in the module's AEAD contexts, which the module cleanses when the key drops (`OPENSSL_free`). Each AES-GCM seal and open copies the GHASH key table into a stack context the module never cleanses, and ChaCha20-Poly1305 leaves its one-time Poly1305 key on the stack, on both lines ([decision 0013](decisions/0013-aead.md), residual 5). The slice passed to `aead::Key::new` stays the caller's. The `test-support` feature adds `test_support::aead_set_invocations`, which resets a key's seal count: a production dependency graph must not enable it.
 
@@ -297,6 +303,9 @@ The conformance suite (`crypto-profile/src/conformance/`, run by every backend) 
 | X25519 | Wycheproof: every case derives what its shared secret derives, except the 31 whose shared secret is all zeros, which are refused |
 | HPKE DHKEM | RFC 9180 Appendix A.1.1 (X25519), A.3.1 (P-256) and A.6.1 (P-521), base mode: the KEM shared secret through `StaticKey::agree` with `kdf::Spec::Dhkem`, and `EphemeralKey::agree` agreeing with it |
 | SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512 | NIST CAVP byte-oriented short messages, every length from 0 to the block size, in one call and streamed; NIST's example values: `"abc"` and the two-block message for SHA-2, SHA-2's additional messages up to 1,000,000 bytes (the empty message among them for SHA-384 and SHA-512), and the empty and 1600-bit messages for SHA-3 |
+| ML-KEM decapsulation, ML-KEM-512, -768, -1024 | NIST ACVP sample (ACVP-Server commit c719d09, `mlkem_acvp.json`), 10 decapsulation cases per parameter set, half of them modified ciphertexts whose implicit-rejection secret the module reproduces: each key imports through `DecapsulationKey::from_bytes`, and the test hook's K equals the vector's |
+| ML-KEM key checks, ML-KEM-512, -768, -1024 | The same ACVP sample: 10 `encapsulationKeyCheck` cases (FIPS 203 §7.2) and 10 `decapsulationKeyCheck` cases (§7.3) per parameter set, half of them failing, each accepted or refused by `EncapsulationKey::from_bytes` and `DecapsulationKey::from_bytes` as its `testPassed` says, with `KemEncapsulationKey` or `KemDecapsulationKey` |
+| ML-KEM decapsulation, semi-expanded keys | Wycheproof `mlkem_{512,768,1024}_semi_expanded_decaps_test.json` (commit cb2308f), 9 cases per parameter set vendored byte for byte: 3 valid (two of them malleable ciphertexts), 2 wrong ciphertext lengths, 2 wrong decapsulation key lengths, 2 invalid decapsulation keys |
 | Sealed box | a version-1 known-answer blob from an independent implementation, and a blob sealed by crypto-profile 0.9.0, each of which must open unchanged |
 
 **A module refusal on aarch64 ([#24](https://github.com/crypto-profile/crypto-profile/issues/24)).** On every aarch64 target, both module lines refuse two valid Wycheproof P-256/SHA-256 signatures: tcId 483 (s = 2^128) and tcId 484 (s = n - 2^128). The refusal fails closed, and no invalid signature is accepted on any target. An honest signature lands on either value with probability about 2^-255. The conformance test asserts both refusals on aarch64, so it fails once a module fixes them.
@@ -305,6 +314,7 @@ Gaps, and what covers them instead:
 - **ECDSA P-521/SHA-384** has no Wycheproof file. Its signatures are checked by the CSR test, which verifies every algorithm's CSR signature (`crypto-profile/src/backend_body/csr.rs`, `every_algorithm_signs_a_request_for_its_own_key`): on 4.x with rustls-webpki, on 3.x with the crate's own verifiers, because rustls-webpki's aws-lc-rs verifiers need aws-lc-rs 1.18. The 3.x check is therefore not independent; independence rests on the 4.x differential test, which compares the shared verifiers with the upstream ones.
 - **ML-DSA** has no 3.x known answers: every ML-DSA operation is refused as unavailable.
 - **RSA-PSS at 3072 bits** has no Wycheproof file with SHA-384 and a 48-byte salt; only the crate's own round trip covers `signature::verify` with `Rsa3072Sha384Pss`. The TLS handshakes sign RSA-PSS at 3072 bits through the provider with an `Rsa3072Sha384` key, and do not reach this variant.
+- **ML-KEM encapsulation** has no known answers, because `encapsulate` draws its own randomness and takes no `m` ([decision 0021](decisions/0021-ml-kem.md)). Round trips under every profile that admits a parameter set, and the decapsulation vectors, cover it. The Wycheproof seed-form key files are not used: the backend cannot import a seed. The ACVP encapsulation groups and Wycheproof's encapsulation files are not used either: they need a caller-chosen `m`.
 - **AEAD sealing** has no known answers, because sealing never takes a caller's nonce: the module chooses it (`crypto-profile/src/backend_body/aead.rs`). Round trips, a check that 2^16 seals never repeat a nonce, and refusals cover sealing.
 
 ## 13. HMAC under a profile
@@ -506,3 +516,48 @@ let again = signature::KeyPair::from_pkcs8_der(&admitted, SignatureAlgorithm::Ml
 - **Signatures.** ECDSA signatures are DER `Ecdsa-Sig-Value`, with AWS-LC's hedged random nonce. ML-DSA-87 signs pure ML-DSA, hedged, with the empty context.
 - **Asserting approval.** `assert_admitted_approved(&admitted, &[Family::Signature])` walks the cells of the admitted signatures. It passes every profile on 4.x. On 3.x static it refuses every profile that admits Ed25519 (`unrestricted` and `fips1403`), which #5314 does not list as an approved service, and it passes every other profile on 3.x.
 - **Names.** `SignatureAlgorithm::as_str()` and `FromStr` use the TLS key names, and `rsa2048-sha384-pss`, `rsa3072-sha384-pss` and `rsa4096-sha384-pss`.
+
+## 20. Key encapsulation
+
+ML-KEM (FIPS 203) under a profile. The shared secret K never leaves the crate: it leaves only through `SharedKey::derive`, into `kdf`, or `SharedKey::into_aead_key`, as an AEAD key, and each exit is admitted per profile.
+
+```rust
+use crypto_profile_awslc4::{Family, KdfAlgorithm, KemAlgorithm, Options, Profile, admit, assert_admitted_approved, kdf, kem};
+
+let admitted = admit(Profile::Cnsa2, Options::default());
+// Passes on 4.x. On 3.x KemDerive is Unverified, so this refuses there; where approval is
+// required, stop; otherwise log and go on (profiles.md §16).
+assert_admitted_approved(&admitted, &[Family::Kem, Family::KemDerive, Family::Kdf])?;
+
+// The recipient: a static key; publish its encapsulation key and store the decapsulation key.
+let recipient = kem::DecapsulationKey::generate(&admitted, KemAlgorithm::MlKem1024)?;
+let ek = recipient.encapsulation_key().as_bytes().to_vec();
+let stored = recipient.to_bytes(); // zeroized on drop
+
+// The sender: encapsulate to the peer's key and derive a wrapping key.
+let peer = kem::EncapsulationKey::from_bytes(&admitted, KemAlgorithm::MlKem1024, &ek)?;
+let (ciphertext, shared) = peer.encapsulate(&admitted)?;
+let mut info = b"example-app v1 key wrap".to_vec();
+info.extend_from_slice(&ciphertext);
+info.extend_from_slice(&ek);
+let spec = kdf::Spec::Hkdf { algorithm: KdfAlgorithm::HkdfSha384, salt: None, info: &info };
+let wrapping_key = shared.derive(&admitted, &spec, 32)?;
+// send ciphertext with what wrapping_key protects
+
+// The recipient decapsulates and derives the same key.
+let again = kem::DecapsulationKey::from_bytes(&admitted, KemAlgorithm::MlKem1024, &stored)?;
+let same_key = again.decapsulate(&admitted, &ciphertext)?.derive(&admitted, &spec, 32)?;
+```
+
+- **Admission.** `admit` gives `kems()` and `kem_direct()`, in preference order. Every operation refuses a parameter set the profile does not admit with `CryptoError::NotInProfile`, or one the module line lacks with `CryptoError::Unavailable`. Which profiles admit which: [`profiles.md`](profiles.md) §16. `cnsa2` admits ML-KEM-1024 and no direct exit, `preferred` 1024 and 768, `unrestricted` and `fips1403` all three, and `cnsa1`, `bsi` and `fips1402` none.
+- **Refusals.** In this order: a key or `SharedKey` used through another profile or options than it was made under (`CryptoError::KemBindingMismatch`); the profile; a wrong length (`CryptoError::KemEncapsulationKey`, `KemDecapsulationKey`, `KemCiphertext`); then the key checks. A module-internal failure is `CryptoError::Primitive`.
+- **The binding.** Keys and shared keys are bound to the `Admitted` they were made under, options included. Make the `Admitted` once and pass it to every call.
+- **Public keys.** `EncapsulationKey::from_bytes` takes the FIPS 203 encapsulation key of exactly 800, 1184 or 1568 bytes and refuses one with a coefficient of 3329 or more (§7.2). A ciphertext is 768, 1088 or 1568 bytes. K is 32 bytes (`KemAlgorithm::SHARED_KEY_LEN`).
+- **Static keys.** `DecapsulationKey::from_bytes` takes the expanded FIPS 203 form of exactly 1632, 2400 or 3168 bytes, not a 64-byte seed, and refuses one whose `H(ek)` does not match its embedded key, or whose embedded key fails the §7.2 check, as `CryptoError::KemDecapsulationKey`. The crate runs these checks itself, because neither module line refuses such a key at import ([decision 0021](decisions/0021-ml-kem.md)). `to_bytes` returns the expanded form in `Zeroizing`. `DecapsulationKey` is not `Clone`, and its `Debug` prints the algorithm only.
+- **Ephemeral keys.** `EphemeralDecapsulationKey` has no serialization, and `decapsulate` takes it by value, so a second key establishment with it does not compile. Use it where one key pair serves one exchange.
+- **Decapsulation.** Only the ciphertext length is checked. A tampered ciphertext of the right length decapsulates to the implicit-rejection secret, so the derived key differs and no error tells the two apart. Authenticate what the derived key protects.
+- **`derive`.** `kdf::Spec::Hkdf` or `Spec::OneStep`; `Spec::Dhkem` is refused. Every `kdf` refusal applies: the KDF must be admitted, `info` must be non-empty except under `unrestricted`, and the output length must be in range. Bind the context into `info`: the domain, the ciphertext and the encapsulation key.
+- **`into_aead_key`.** For a profile that admits the direct exit and the AEAD. AES-256-GCM and ChaCha20-Poly1305 take K whole, AES-128-GCM its first 16 bytes. `cnsa2` refuses it.
+- **No byte accessor.** `SharedKey` has none, and its `Debug` prints the algorithm only. The test hook `test_support::kem_shared_secret` returns K for the conformance suite and exists only in test builds and under the `test-support` feature: enabling `test-support` outside test builds exposes it, so a production dependency graph must not enable it.
+- **Asserting approval.** Name the exits you use. `&[Family::Kem]` passes every profile on all four builds. `&[Family::Kem, Family::KemDerive, Family::Kdf]` passes on 4.x and refuses on 3.x for `KemDerive`. A caller of `into_aead_key` names `Family::KemDirect` and `Family::Aead`. `Family::KemDirect` is refused on every build wherever the profile admits a direct parameter set.
+- **What the protocol must do.** The crate does not give assurance that a peer's static encapsulation key's owner holds its decapsulation key (RM3, [`profiles.md`](profiles.md) §4, item 37), confirm the key (SP 800-227 §4.4) or check proof of possession (§4.5). It offers no hybrid, and no KBKDF.

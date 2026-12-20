@@ -752,6 +752,93 @@ impl fmt::Display for KeyAgreementAlgorithm {
     }
 }
 
+/// A key-encapsulation algorithm outside TLS: ML-KEM (FIPS 203). TLS key exchange is [`KxGroup`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum KemAlgorithm {
+    /// ML-KEM-512 (FIPS 203).
+    MlKem512,
+    /// ML-KEM-768 (FIPS 203).
+    MlKem768,
+    /// ML-KEM-1024 (FIPS 203).
+    MlKem1024,
+}
+
+impl KemAlgorithm {
+    /// The shared key length in bytes, the same for every parameter set (FIPS 203 Table 3).
+    pub const SHARED_KEY_LEN: usize = 32;
+
+    /// Every KEM algorithm.
+    pub const ALL: &'static [KemAlgorithm] = &[
+        KemAlgorithm::MlKem512,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem1024,
+    ];
+
+    /// The position of `self` in [`Self::ALL`].
+    #[cfg(test)]
+    pub(crate) const fn ordinal(self) -> usize {
+        match self {
+            KemAlgorithm::MlKem512 => 0,
+            KemAlgorithm::MlKem768 => 1,
+            KemAlgorithm::MlKem1024 => 2,
+        }
+    }
+
+    /// The algorithm's stable configuration name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            KemAlgorithm::MlKem512 => "ml-kem-512",
+            KemAlgorithm::MlKem768 => "ml-kem-768",
+            KemAlgorithm::MlKem1024 => "ml-kem-1024",
+        }
+    }
+
+    /// The encapsulation key length in bytes (FIPS 203 Table 3).
+    pub const fn encapsulation_key_len(self) -> usize {
+        match self {
+            KemAlgorithm::MlKem512 => 800,
+            KemAlgorithm::MlKem768 => 1184,
+            KemAlgorithm::MlKem1024 => 1568,
+        }
+    }
+
+    /// The decapsulation key length in bytes (FIPS 203 Table 3).
+    pub const fn decapsulation_key_len(self) -> usize {
+        match self {
+            KemAlgorithm::MlKem512 => 1632,
+            KemAlgorithm::MlKem768 => 2400,
+            KemAlgorithm::MlKem1024 => 3168,
+        }
+    }
+
+    /// The ciphertext length in bytes (FIPS 203 Table 3).
+    pub const fn ciphertext_len(self) -> usize {
+        match self {
+            KemAlgorithm::MlKem512 => 768,
+            KemAlgorithm::MlKem768 => 1088,
+            KemAlgorithm::MlKem1024 => 1568,
+        }
+    }
+}
+
+impl FromStr for KemAlgorithm {
+    type Err = ParseAlgorithmError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        KemAlgorithm::ALL
+            .iter()
+            .copied()
+            .find(|a| a.as_str() == s)
+            .ok_or_else(|| ParseAlgorithmError(s.to_string()))
+    }
+}
+
+impl fmt::Display for KemAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// An authenticated-encryption algorithm outside TLS (RFC 5116), with a 96-bit nonce and a 128-bit
 /// tag. TLS record protection is [`CipherSuite`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -884,6 +971,12 @@ pub enum Algorithm {
     KeyAgreement(KeyAgreementAlgorithm),
     /// An AEAD algorithm outside TLS.
     Aead(AeadAlgorithm),
+    /// A key-encapsulation algorithm outside TLS, as a key pair and its encapsulation.
+    Kem(KemAlgorithm),
+    /// A key-encapsulation algorithm whose shared key leaves through a key-derivation function.
+    KemDerive(KemAlgorithm),
+    /// A key-encapsulation algorithm whose shared key is used directly as an AEAD key.
+    KemDirect(KemAlgorithm),
 }
 
 impl Algorithm {
@@ -960,6 +1053,9 @@ impl Algorithm {
                 .map(Algorithm::Aead)
                 .collect::<Vec<_>>(),
         );
+        v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::Kem));
+        v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::KemDerive));
+        v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::KemDirect));
         v
     }
 }
@@ -1235,14 +1331,15 @@ mod tests {
             + MacAlgorithm::ALL.len()
             + KdfAlgorithm::ALL.len()
             + KeyAgreementAlgorithm::ALL.len()
-            + AeadAlgorithm::ALL.len();
+            + AeadAlgorithm::ALL.len()
+            + 3 * KemAlgorithm::ALL.len();
         assert_eq!(all.len(), expected);
-        assert_eq!(expected, 12 + 11 + 7 + 9 + 6 + 2 + 3 + 6 + 4 + 3);
+        assert_eq!(expected, 12 + 11 + 7 + 9 + 6 + 2 + 3 + 6 + 4 + 3 + 9);
         for (i, a) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(a), "{a:?} twice");
         }
         assert_eq!(
-            all[all.len() - 16..all.len() - 13],
+            all[all.len() - 25..all.len() - 22],
             MacAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1250,7 +1347,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 13..all.len() - 7],
+            all[all.len() - 22..all.len() - 16],
             KdfAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1258,7 +1355,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 7..all.len() - 3],
+            all[all.len() - 16..all.len() - 12],
             KeyAgreementAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1266,13 +1363,78 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 3..],
+            all[all.len() - 12..all.len() - 9],
             AeadAlgorithm::ALL
                 .iter()
                 .copied()
                 .map(Algorithm::Aead)
                 .collect::<Vec<_>>()
         );
+        let kems = [
+            KemAlgorithm::MlKem512,
+            KemAlgorithm::MlKem768,
+            KemAlgorithm::MlKem1024,
+        ];
+        let mut tail = Vec::new();
+        tail.extend(kems.map(Algorithm::Kem));
+        tail.extend(kems.map(Algorithm::KemDerive));
+        tail.extend(kems.map(Algorithm::KemDirect));
+        assert_eq!(all[all.len() - 9..], tail);
+    }
+
+    #[test]
+    fn kem_names_round_trip() {
+        assert_eq!(KemAlgorithm::MlKem768.as_str(), "ml-kem-768");
+        assert_eq!(
+            KemAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(KemAlgorithm::as_str)
+                .collect::<Vec<_>>(),
+            ["ml-kem-512", "ml-kem-768", "ml-kem-1024"]
+        );
+        for &a in KemAlgorithm::ALL {
+            assert_eq!(a.as_str().parse::<KemAlgorithm>(), Ok(a));
+            assert_eq!(a.to_string(), a.as_str());
+        }
+        for bad in [
+            "",
+            "ml-kem",
+            "ML-KEM-768",
+            "ml-kem-768 ",
+            "mlkem768",
+            "kyber768",
+        ] {
+            assert_eq!(
+                bad.parse::<KemAlgorithm>(),
+                Err(ParseAlgorithmError(bad.to_string())),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            KemAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(KemAlgorithm::ordinal)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn kem_lengths_are_fips_203_table_3() {
+        assert_eq!(
+            KemAlgorithm::ALL
+                .iter()
+                .map(|a| (
+                    a.encapsulation_key_len(),
+                    a.decapsulation_key_len(),
+                    a.ciphertext_len()
+                ))
+                .collect::<Vec<_>>(),
+            [(800, 1632, 768), (1184, 2400, 1088), (1568, 3168, 1568)]
+        );
+        assert_eq!(KemAlgorithm::SHARED_KEY_LEN, 32);
     }
 
     #[test]

@@ -60,6 +60,14 @@ pub fn ecdh_shared_secret(
     key.shared_secret(peer)
 }
 
+/// The raw ML-KEM shared key K inside `k`, for tests that compare it across parties or with a
+/// KDF over it. Never compiled outside `test` and `test-support`.
+pub fn kem_shared_secret(
+    k: &crate::kem::SharedKey,
+) -> Box<zeroize::Zeroizing<[u8; crate::KemAlgorithm::SHARED_KEY_LEN]>> {
+    k.secret()
+}
+
 /// Sets the number of seals `key` has made, for tests that reach the 2^32 limit without sealing
 /// 2^32 times. Never compiled outside `test` and `test-support`: it can reset a key's count.
 pub fn aead_set_invocations(key: &crate::aead::Key, invocations: u64) {
