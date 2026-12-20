@@ -1,6 +1,6 @@
 # Conformance vector sources
 
-Every file in this directory is byte-for-byte as retrieved, except `ed25519_rfc8032.json` and `hkdf_rfc5869.json`, which transcribe RFC text, `kda_onestep_acvp.json`, which transcribes NIST ACVP samples, and `nist_hash_examples.json`, which transcribes NIST example values. Retrieved 2026-10-28; the three `hmac_*` files 2026-10-31, the three `hkdf_sha*` files 2026-11-01, and the three `ecdh_*` files and `x25519_test.json` 2026-11-02, from the same commit; the three `SHA3_*` files and `nist_hash_examples.json` 2026-11-03; the three `rsa_pss_*` files 2026-11-04, from the same commit.
+Every file in this directory is byte-for-byte as retrieved, except `ed25519_rfc8032.json` and `hkdf_rfc5869.json`, which transcribe RFC text, `kda_onestep_acvp.json` and `mlkem_acvp.json`, which transcribe NIST ACVP samples, and `nist_hash_examples.json`, which transcribes NIST example values. Retrieved 2026-10-28; the three `hmac_*` files 2026-10-31, the three `hkdf_sha*` files 2026-11-01, and the three `ecdh_*` files and `x25519_test.json` 2026-11-02, from the same commit; the three `SHA3_*` files and `nist_hash_examples.json` 2026-11-03; the three `rsa_pss_*` files 2026-11-04, from the same commit; the three `mlkem_*_semi_expanded_decaps_test.json` files and `mlkem_acvp.json` 2026-12-20 (the Wycheproof files from a later commit, listed in their own section).
 
 ## Wycheproof
 
@@ -68,6 +68,30 @@ Each case keeps its `source`, `tgId`, `tcId`, `hash`, `z`, assembled `fixedInfo`
 | File | SHA-256 |
 |---|---|
 | `kda_onestep_acvp.json` | `e5f4a3efe026cd2e010f107ac81017b33686d26c60fb648f4742e7d62c75b77c` |
+
+`mlkem_acvp.json` holds the ML-KEM decapsulation and key-check cases of one sample vector set of `https://github.com/usnistgov/ACVP-Server`, commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`, directory `gen-val/json-files/`, retrieved 2026-12-20. Licence: public domain (US Government work).
+
+| Source file | SHA-256 | Cases taken |
+|---|---|---|
+| `ML-KEM-encapDecap-FIPS203/internalProjection.json` | `42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055` | the test groups whose `function` is `decapsulation`, `encapsulationKeyCheck` or `decapsulationKeyCheck`, for ML-KEM-512, ML-KEM-768 and ML-KEM-1024; the `encapsulation` groups are left out, because they need a caller-chosen message `m` |
+
+Each case keeps its `parameterSet`, `function`, `tcId` and `testPassed`, and the fields its function reads: `dk`, `c` and `k` for `decapsulation`, `ek` for `encapsulationKeyCheck`, `dk` for `decapsulationKeyCheck`. No value is altered; the `deferred`, `reason` and unused key fields are dropped, and cases whose `testPassed` is false are kept. A `decapsulation` case with `testPassed` false has a modified ciphertext, and its `k` is the implicit-rejection output. 90 cases: 10 of each function for each parameter set.
+
+| File | SHA-256 |
+|---|---|
+| `mlkem_acvp.json` | `7bde4af787d620afc1eeec14bd76a402bc677e67a490d470bf3fe497af6b1598` |
+
+## Wycheproof ML-KEM
+
+Repository `https://github.com/C2SP/wycheproof`, commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, directory `testvectors_v1/`, retrieved 2026-12-20. Licence: Apache-2.0. Each file was fetched from `https://raw.githubusercontent.com/C2SP/wycheproof/cb2308fa39a7451e03405ef4796d62dc9924d82d/testvectors_v1/<file>`.
+
+| File | SHA-256 |
+|---|---|
+| `mlkem_512_semi_expanded_decaps_test.json` | `bb90c7997dc3695e52882608b7c79675a012c031dd50dc08e76c4775a762ad14` |
+| `mlkem_768_semi_expanded_decaps_test.json` | `e4438ab7d4dd7b6ace7165e45aeed4403082f981f86300c8369f69d3d071060a` |
+| `mlkem_1024_semi_expanded_decaps_test.json` | `a4a7c88152df3d8d4b3f33aad584167dfaff67195cfde08aac4b981030b4d05c` |
+
+These are the files whose decapsulation keys are the expanded FIPS 203 form (`dk` of 1632, 2400 and 3168 bytes), so they are vendored. Each holds 9 cases: 3 valid (one plus two `MalleableCiphertext`), 2 `IncorrectCiphertextLength`, 2 `IncorrectDecapsulationKeyLength` and 2 `InvalidDecapsulationKey`. The `mlkem_*_keygen_seed_test.json` files (seed-form keys) and the `mlkem_*_encaps_test.json` files (encapsulation needs a caller-chosen message `m`, which the crate does not expose) are not used; the `encapsulationKeyCheck` of the NIST ACVP sample above covers the encapsulation-key check.
 
 ## RFC 7518
 

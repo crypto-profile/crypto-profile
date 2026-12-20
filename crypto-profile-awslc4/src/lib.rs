@@ -70,6 +70,49 @@ mod admitted_is_read_only {}
 #[allow(dead_code)]
 mod ephemeral_keys_agree_once {}
 
+/// A `kem::EphemeralDecapsulationKey` decapsulates once: `decapsulate` consumes it.
+///
+/// ```
+/// use crypto_profile_awslc4::{KemAlgorithm, Options, Profile, admit, kem};
+/// let a = admit(Profile::Fips1403, Options::default());
+/// let key = kem::EphemeralDecapsulationKey::generate(&a, KemAlgorithm::MlKem1024).unwrap();
+/// let (ciphertext, _sent) = key.encapsulation_key().encapsulate(&a).unwrap();
+/// let _received = key.decapsulate(&a, &ciphertext).unwrap();
+/// ```
+///
+/// ```compile_fail,E0382
+/// use crypto_profile_awslc4::{KemAlgorithm, Options, Profile, admit, kem};
+/// let a = admit(Profile::Fips1403, Options::default());
+/// let key = kem::EphemeralDecapsulationKey::generate(&a, KemAlgorithm::MlKem1024).unwrap();
+/// let (ciphertext, _sent) = key.encapsulation_key().encapsulate(&a).unwrap();
+/// let _received = key.decapsulate(&a, &ciphertext).unwrap();
+/// let _again = key.decapsulate(&a, &ciphertext).unwrap();
+/// ```
+#[allow(dead_code)]
+mod ephemeral_kem_keys_decapsulate_once {}
+
+/// A `kem::SharedKey` leaves the crate only through a KDF or an AEAD key: it has no byte accessor.
+///
+/// ```
+/// use crypto_profile_awslc4::{KdfAlgorithm, KemAlgorithm, Options, Profile, admit, kdf, kem};
+/// let a = admit(Profile::Fips1403, Options::default());
+/// let key = kem::DecapsulationKey::generate(&a, KemAlgorithm::MlKem1024).unwrap();
+/// let (_ciphertext, shared) = key.encapsulation_key().encapsulate(&a).unwrap();
+/// let spec = kdf::Spec::Hkdf { algorithm: KdfAlgorithm::HkdfSha384, salt: None, info: b"doc" };
+/// let derived = shared.derive(&a, &spec, 32).unwrap();
+/// assert_eq!(derived.as_bytes().len(), 32);
+/// ```
+///
+/// ```compile_fail,E0599
+/// use crypto_profile_awslc4::{KdfAlgorithm, KemAlgorithm, Options, Profile, admit, kdf, kem};
+/// let a = admit(Profile::Fips1403, Options::default());
+/// let key = kem::DecapsulationKey::generate(&a, KemAlgorithm::MlKem1024).unwrap();
+/// let (_ciphertext, shared) = key.encapsulation_key().encapsulate(&a).unwrap();
+/// let _k = shared.as_bytes();
+/// ```
+#[allow(dead_code)]
+mod kem_shared_keys_have_no_bytes {}
+
 /// An `aead::Key` is not `Clone`, so its seal count cannot be copied:
 ///
 /// ```

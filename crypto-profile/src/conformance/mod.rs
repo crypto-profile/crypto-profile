@@ -5,6 +5,7 @@ mod aead_tests;
 #[doc(hidden)]
 pub mod golden;
 mod hash_tests;
+mod kem_tests;
 mod key_agreement_tests;
 mod peer_certificate_tests;
 mod peer_identity_tests;
@@ -452,6 +453,40 @@ mod tests {
     }
 
     #[test]
+    fn kem_cases_carry_every_field() {
+        assert!(__acvp_kem_cases("not json").is_empty());
+        assert!(__wycheproof_kem_decaps_cases("not json").is_empty());
+        let cases = __acvp_kem_cases(vectors::MLKEM_ACVP);
+        assert_eq!(cases.len(), 90);
+        for (function, dk, ek, c) in [
+            ("decapsulation", true, false, true),
+            ("encapsulationKeyCheck", false, true, false),
+            ("decapsulationKeyCheck", true, false, false),
+        ] {
+            let of: Vec<_> = cases.iter().filter(|t| t.function == function).collect();
+            assert_eq!(of.len(), 30, "{function}");
+            assert!(of.iter().all(|t| t.tc_id > 0
+                && !t.dk.is_empty() == dk
+                && !t.ek.is_empty() == ek
+                && !t.c.is_empty() == c
+                && !t.k.is_empty() == c));
+        }
+        for file in [
+            vectors::MLKEM_512_DECAPS,
+            vectors::MLKEM_768_DECAPS,
+            vectors::MLKEM_1024_DECAPS,
+        ] {
+            let cases = __wycheproof_kem_decaps_cases(file);
+            assert_eq!(cases.len(), 9);
+            assert!(
+                cases
+                    .iter()
+                    .all(|t| t.tc_id > 0 && !t.dk.is_empty() && !t.c.is_empty())
+            );
+        }
+    }
+
+    #[test]
     fn aead_cases_keep_only_the_named_sizes() {
         let file = r#"{"testGroups":[
             {"keySize":128,"ivSize":96,"tagSize":128,"tests":[{"tcId":1,"key":"00","iv":"00","aad":"","msg":"","ct":"","tag":"00","result":"valid"}]},
@@ -647,6 +682,91 @@ pub fn __acvp_one_step_cases(file: &str) -> Vec<OneStepCase> {
         .collect()
 }
 
+/// One ML-KEM known answer, transcribed from a NIST ACVP sample.
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct KemCase {
+    /// The parameter set, such as `ML-KEM-768`.
+    pub parameter_set: String,
+    /// `decapsulation`, `encapsulationKeyCheck` or `decapsulationKeyCheck`.
+    pub function: String,
+    /// The ACVP test-case id.
+    pub tc_id: u64,
+    /// The expected outcome: for a decapsulation case, whether the ciphertext is unmodified.
+    pub test_passed: bool,
+    /// The encapsulation key, for `encapsulationKeyCheck`.
+    pub ek: Vec<u8>,
+    /// The decapsulation key, for `decapsulation` and `decapsulationKeyCheck`.
+    pub dk: Vec<u8>,
+    /// The ciphertext, for `decapsulation`.
+    pub c: Vec<u8>,
+    /// The expected shared key, for `decapsulation`.
+    pub k: Vec<u8>,
+}
+
+/// Every case of the transcribed ACVP ML-KEM file.
+#[doc(hidden)]
+pub fn __acvp_kem_cases(file: &str) -> Vec<KemCase> {
+    let v: serde_json::Value = serde_json::from_str(file).unwrap_or_default();
+    let d = |x: &serde_json::Value| hex::decode(x.as_str().unwrap_or_default()).unwrap_or_default();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| KemCase {
+            parameter_set: t["parameterSet"].as_str().unwrap_or_default().to_string(),
+            function: t["function"].as_str().unwrap_or_default().to_string(),
+            tc_id: t["tcId"].as_u64().unwrap_or_default(),
+            test_passed: t["testPassed"].as_bool().unwrap_or_default(),
+            ek: d(&t["ek"]),
+            dk: d(&t["dk"]),
+            c: d(&t["c"]),
+            k: d(&t["k"]),
+        })
+        .collect()
+}
+
+/// One Wycheproof ML-KEM decapsulation case.
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct KemDecapsCase {
+    /// The Wycheproof test-case id.
+    pub tc_id: u64,
+    /// The expanded decapsulation key.
+    pub dk: Vec<u8>,
+    /// The ciphertext.
+    pub c: Vec<u8>,
+    /// The encapsulation key embedded in `dk`.
+    pub ek: Vec<u8>,
+    /// The shared key, for a valid case.
+    pub k: Vec<u8>,
+    /// `valid` or `invalid`.
+    pub result: String,
+    /// The first flag, such as `InvalidDecapsulationKey`; empty when there is none.
+    pub flag: String,
+}
+
+/// Every case of a Wycheproof `mlkem_*_semi_expanded_decaps_test.json` file.
+#[doc(hidden)]
+pub fn __wycheproof_kem_decaps_cases(file: &str) -> Vec<KemDecapsCase> {
+    let v: serde_json::Value = serde_json::from_str(file).unwrap_or_default();
+    let d = |x: &serde_json::Value| hex::decode(x.as_str().unwrap_or_default()).unwrap_or_default();
+    v["testGroups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| g["tests"].as_array().into_iter().flatten())
+        .map(|t| KemDecapsCase {
+            tc_id: t["tcId"].as_u64().unwrap_or_default(),
+            dk: d(&t["dk"]),
+            c: d(&t["c"]),
+            ek: d(&t["ek"]),
+            k: d(&t["K"]),
+            result: t["result"].as_str().unwrap_or_default().to_string(),
+            flag: t["flags"][0].as_str().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
 /// Known-answer data every backend's conformance run checks.
 pub mod vectors {
     /// Wycheproof ECDSA P-256 / SHA-256.
@@ -705,6 +825,17 @@ pub mod vectors {
     pub const X25519: &str = include_str!("vectors/x25519_test.json");
     /// NIST ACVP one-step KDF samples, SHA2-256, SHA2-384 and SHA2-512.
     pub const KDA_ONE_STEP: &str = include_str!("vectors/kda_onestep_acvp.json");
+    /// The transcribed NIST ACVP ML-KEM decapsulation and key-check cases.
+    pub const MLKEM_ACVP: &str = include_str!("vectors/mlkem_acvp.json");
+    /// Wycheproof ML-KEM-512 decapsulation cases with an expanded decapsulation key.
+    pub const MLKEM_512_DECAPS: &str =
+        include_str!("vectors/mlkem_512_semi_expanded_decaps_test.json");
+    /// Wycheproof ML-KEM-768 decapsulation cases with an expanded decapsulation key.
+    pub const MLKEM_768_DECAPS: &str =
+        include_str!("vectors/mlkem_768_semi_expanded_decaps_test.json");
+    /// Wycheproof ML-KEM-1024 decapsulation cases with an expanded decapsulation key.
+    pub const MLKEM_1024_DECAPS: &str =
+        include_str!("vectors/mlkem_1024_semi_expanded_decaps_test.json");
     /// NIST CAVP SHA-256 short messages.
     pub const SHA256_SHORT: &str = include_str!("vectors/SHA256ShortMsg.rsp");
     /// NIST CAVP SHA-384 short messages.
@@ -1960,6 +2091,10 @@ macro_rules! conformance_tests {
 
         mod conformance_aead {
             $crate::__conformance_aead_tests!($b);
+        }
+
+        mod conformance_kem {
+            $crate::__conformance_kem_tests!($b);
         }
 
         mod conformance_hash {
