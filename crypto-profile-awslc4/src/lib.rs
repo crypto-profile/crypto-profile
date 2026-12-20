@@ -143,7 +143,9 @@ pub use backend_body::test_support;
 pub use backend_body::{
     Admitted, Resolved, admit, assert_admitted_approved, assert_module_approves, resolve,
 };
-pub use backend_body::{aead, csr, digest, ecdh, fips, hmac, kdf, random, sealbox, signature, tls};
+pub use backend_body::{
+    aead, csr, digest, ecdh, fips, hmac, kdf, kem, random, sealbox, signature, tls,
+};
 
 /// The AWS-LC FIPS module (line and linkage) this build links. Its certificate status is
 /// [`fips::certificate()`]; for 4.x the certified release is 4.0.0.

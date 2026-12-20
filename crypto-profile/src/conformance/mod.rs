@@ -1804,14 +1804,37 @@ macro_rules! conformance_tests {
                     Algorithm::Kem(k) | Algorithm::KemDerive(k) => {
                         assert!(cap.available, "{a:?}");
                         let unrestricted = admit(Profile::Unrestricted, Options::default());
-                        assert_eq!(unrestricted.admit_kem(k), Ok(()), "{a:?}");
-                        assert!(unrestricted.kems().contains(&k), "{a:?}");
+                        let spec = kdf::Spec::Hkdf {
+                            algorithm: KdfAlgorithm::HkdfSha384,
+                            salt: None,
+                            info: b"capability",
+                        };
+                        let dk = kem::DecapsulationKey::generate(&unrestricted, k)
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        let (ct, sent) = dk.encapsulation_key().encapsulate(&unrestricted).unwrap();
+                        let received = dk.decapsulate(&unrestricted, &ct).unwrap();
+                        let sent = sent.derive(&unrestricted, &spec, 32).unwrap();
+                        let received = received.derive(&unrestricted, &spec, 32).unwrap();
+                        assert_eq!(sent.as_bytes(), received.as_bytes(), "{a:?}");
                     }
                     Algorithm::KemDirect(k) => {
                         assert!(cap.available, "{a:?}");
                         let unrestricted = admit(Profile::Unrestricted, Options::default());
-                        assert_eq!(unrestricted.admit_kem_direct(k), Ok(()), "{a:?}");
-                        assert!(unrestricted.kem_direct().contains(&k), "{a:?}");
+                        let dk = kem::DecapsulationKey::generate(&unrestricted, k)
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        let (ct, sent) = dk.encapsulation_key().encapsulate(&unrestricted).unwrap();
+                        let received = dk.decapsulate(&unrestricted, &ct).unwrap();
+                        let sealer = sent
+                            .into_aead_key(&unrestricted, AeadAlgorithm::Aes256Gcm)
+                            .unwrap();
+                        let opener = received
+                            .into_aead_key(&unrestricted, AeadAlgorithm::Aes256Gcm)
+                            .unwrap();
+                        let mut buf = b"capability".to_vec();
+                        let (nonce, tag) = sealer.seal_in_place(b"", &mut buf).unwrap();
+                        buf.extend_from_slice(&tag);
+                        let opened = opener.open_in_place(&nonce, b"", &mut buf).unwrap();
+                        assert_eq!(opened, b"capability", "{a:?}");
                     }
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
