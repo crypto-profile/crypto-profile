@@ -52,6 +52,8 @@ updates:
       - dependency-name: aws-lc-fips-sys
         versions: [">=0.14.0"]
 
+  # taiki-e/install-action publishes unsigned tags; each bump is admitted on its SHA pin, this
+  # cooldown and a review of its installer diff (maintainer exception, #119; follow-up #71).
   - package-ecosystem: github-actions
     directory: /
     schedule:
