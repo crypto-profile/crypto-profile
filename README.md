@@ -11,7 +11,7 @@ Named cryptographic profiles for Rust: a policy layer and a [rustls](https://git
 One reviewed place for an application's cryptographic choices:
 
 - **Profiles.** Named, inspectable algorithm sets an application selects at start-up that report unavailable module-line entries in `Resolved::excluded` and refuse any empty family. See [Profiles](#profiles).
-- **A rustls provider** whose key-exchange groups, cipher suites and signature schemes follow a `tls::Policy`, and `fips::assert_fips_module`, which an application calls at start-up to refuse to run unless the loaded module reports FIPS mode.
+- **A rustls provider** whose key-exchange groups, cipher suites and signature schemes follow a `tls::Policy` (a server takes the listed group rustls ranks highest, and a client sends the policy's key shares only with `tls::KEY_SHARES` set; see [`docs/usage.md`](docs/usage.md) §6), and `fips::assert_fips_module`, which an application calls at start-up to refuse to run unless the loaded module reports FIPS mode.
 - **`fips::self_test`,** which re-runs the module's known-answer self-tests on demand on the 4.x backend, for an application that needs to re-test without restarting; the 3.x backend refuses it. See [`docs/usage.md`](docs/usage.md) §8.
 - **The functions applications need beside TLS,** each implemented once:
   - hashing (SHA-2 and SHA-3) under a profile, through `digest::digest` and `digest::Hasher`;

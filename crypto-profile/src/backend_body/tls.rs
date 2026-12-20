@@ -408,9 +408,11 @@ pub fn assert_provider_matches(provider: &CryptoProvider, p: &Policy) -> Result<
     }
 }
 
-/// The key-share selector for a client configuration built on a policy: it sends a key share for
-/// the resumption hint if there is one, otherwise for the first group in policy order, plus that
-/// group's classical component when it is a hybrid and the policy lists the component too.
+/// The key-share selector for a client configuration built on a policy. It sends a key share for
+/// rustls's `kx_hint` if the policy lists it: the group the server chose in the last TLS 1.3
+/// handshake with the same server name, when the session store holds one. Otherwise it sends one
+/// for the first group in policy order. It adds that group's classical component when the group
+/// is a hybrid and the policy lists the component too.
 /// rustls's default selector picks by its own post-quantum classification instead, so set
 /// `cfg.kx_selector = tls::KEY_SHARES` on every client configuration once it is built;
 /// [`assert_key_shares`] checks that it is set.
@@ -418,10 +420,15 @@ pub static KEY_SHARES: &dyn rustls::client::KeyShareSelector = &SELECTOR;
 
 static SELECTOR: KeyShares = KeyShares { _not_zero_sized: 0 };
 
-// Not zero-sized, so `SELECTOR` has an address no other selector shares (`assert_key_shares`).
-#[derive(Debug)]
+// A zero-sized value can sit at any address, so `assert_key_shares` checks size as well as address.
 struct KeyShares {
     _not_zero_sized: u8,
+}
+
+impl fmt::Debug for KeyShares {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("KeyShares")
+    }
 }
 
 impl rustls::client::KeyShareSelector for KeyShares {
@@ -444,9 +451,11 @@ impl rustls::client::KeyShareSelector for KeyShares {
 }
 
 /// Refuses a client configuration whose `kx_selector` is not [`KEY_SHARES`], with
-/// `CryptoError::KeyShareSelector`. The selector is compared by identity.
+/// `CryptoError::KeyShareSelector`. The selector must have `KEY_SHARES`'s address and size.
 pub fn assert_key_shares(cfg: &rustls::ClientConfig) -> Result<(), CryptoError> {
-    if std::ptr::addr_eq(cfg.kx_selector, KEY_SHARES) {
+    if std::ptr::addr_eq(cfg.kx_selector, KEY_SHARES)
+        && std::mem::size_of_val(cfg.kx_selector) == std::mem::size_of::<KeyShares>()
+    {
         Ok(())
     } else {
         Err(CryptoError::KeyShareSelector)
@@ -3010,8 +3019,10 @@ mod tests {
     #[test]
     fn assert_key_shares_refuses_any_other_selector() {
         #[derive(Debug)]
-        struct Other;
-        impl rustls::client::KeyShareSelector for Other {
+        struct ZeroSized;
+        #[derive(Debug)]
+        struct SameSize(#[expect(dead_code)] u8);
+        impl rustls::client::KeyShareSelector for ZeroSized {
             fn select_key_shares(
                 &self,
                 _: Option<usize>,
@@ -3020,6 +3031,21 @@ mod tests {
                 rustls::client::KeyShareSelection::new().with(0)
             }
         }
+        impl rustls::client::KeyShareSelector for SameSize {
+            fn select_key_shares(
+                &self,
+                _: Option<usize>,
+                _: &[&'static dyn rustls::crypto::SupportedKxGroup],
+            ) -> rustls::client::KeyShareSelection {
+                rustls::client::KeyShareSelection::new().with(0)
+            }
+        }
+        static SAME_SIZE: SameSize = SameSize(0);
+        assert_eq!(std::mem::size_of::<ZeroSized>(), 0);
+        assert_eq!(
+            std::mem::size_of::<SameSize>(),
+            std::mem::size_of::<KeyShares>()
+        );
         let mut cfg = client_builder(&one13(K::Secp384r1))
             .unwrap()
             .with_root_certificates(rustls::RootCertStore::empty())
@@ -3028,10 +3054,26 @@ mod tests {
         assert_eq!(assert_key_shares(&cfg), refused);
         cfg.kx_selector = &rustls::client::PostQuantumAndClassical;
         assert_eq!(assert_key_shares(&cfg), refused);
-        cfg.kx_selector = &Other;
+        cfg.kx_selector = &ZeroSized;
+        assert_eq!(assert_key_shares(&cfg), refused);
+        cfg.kx_selector = &SAME_SIZE;
         assert_eq!(assert_key_shares(&cfg), refused);
         cfg.kx_selector = KEY_SHARES;
         assert_eq!(assert_key_shares(&cfg), Ok(()));
+        assert_eq!(format!("{KEY_SHARES:?}"), "KeyShares");
+    }
+
+    #[test]
+    fn a_server_takes_the_group_rustls_ranks_highest_over_both_sides_order() {
+        let p = policy(
+            &[V::Tls13],
+            &[C::Tls13Aes256GcmSha384],
+            &[K::Secp256r1, K::Secp384r1],
+            T::ALL,
+        );
+        let n = handshake(&p, &p, S::EcdsaP384Sha384).unwrap();
+        assert_eq!(n.kx, K::Secp384r1);
+        assert_eq!(n.kind, rustls::HandshakeKind::FullWithHelloRetryRequest);
     }
 
     #[test]

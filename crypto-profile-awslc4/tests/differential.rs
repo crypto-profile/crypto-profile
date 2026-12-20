@@ -406,12 +406,12 @@ fn every_shared_component_classifies_fips_as_the_reference() {
         let ours = crypto_provider(&policy(c)).unwrap();
         assert_eq!(ours.cipher_suites[0].fips(), c.reference.0.fips(), "{c:?}");
         assert_eq!(ours.kx_groups[0].fips(), c.reference.1.fips(), "{c:?}");
+        assert_eq!(
+            (ours.secure_random.fips(), ours.key_provider.fips()),
+            (stock().secure_random.fips(), stock().key_provider.fips()),
+            "{c:?}"
+        );
     }
-    let mine = crypto_provider(&policy(&cases()[0])).unwrap();
-    assert_eq!(
-        (mine.secure_random.fips(), mine.key_provider.fips()),
-        (stock().secure_random.fips(), stock().key_provider.fips())
-    );
 }
 
 fn quic_fingerprint(k: &DirectionalKeys) -> Result<Vec<u8>, rustls::Error> {
