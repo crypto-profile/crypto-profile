@@ -11,8 +11,9 @@ pub use peer_certificate::{
 };
 
 pub use algorithm::{
-    AeadAlgorithm, Algorithm, CipherSuite, HashAlgorithm, KdfAlgorithm, KeyAgreementAlgorithm,
-    KxGroup, MacAlgorithm, ParseAlgorithmError, SignatureAlgorithm, TlsSignatureScheme, TlsVersion,
+    AeadAlgorithm, Algorithm, CipherSuite, HashAlgorithm, KdfAlgorithm, KemAlgorithm,
+    KeyAgreementAlgorithm, KxGroup, MacAlgorithm, ParseAlgorithmError, SHARED_KEY_LEN,
+    SignatureAlgorithm, TlsSignatureScheme, TlsVersion,
 };
 pub use error::{CryptoError, CsrError, Family, PeerVerifierIdentity, TlsError};
 
