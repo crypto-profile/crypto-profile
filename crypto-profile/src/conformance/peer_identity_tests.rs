@@ -144,7 +144,7 @@ macro_rules! __conformance_peer_identity_tests {
                     builder = builder.with_peer_identity(check);
                 }
                 let verifier = builder.build().unwrap();
-                let client = if p.peer_certificate_rule.is_some() {
+                let mut client = if p.peer_certificate_rule.is_some() {
                     tls::strict_client_builder(p, verifier)?
                 } else {
                     tls::client_builder(p)?
@@ -152,6 +152,7 @@ macro_rules! __conformance_peer_identity_tests {
                         .with_custom_certificate_verifier(verifier)
                 }
                 .with_no_client_auth();
+                client.kx_selector = tls::KEY_SHARES;
                 let mut sp = p.clone();
                 sp.peer_certificate_rule = None;
                 let server = tls::server_builder(&sp)?
@@ -200,11 +201,12 @@ macro_rules! __conformance_peer_identity_tests {
                 let to_host = tls::server_cert_verifier_builder(Arc::new(host.roots.clone()), &cp)?
                     .build()
                     .unwrap();
-                let client = tls::client_builder(&cp)?
+                let mut client = tls::client_builder(&cp)?
                     .dangerous()
                     .with_custom_certificate_verifier(to_host)
                     .with_client_auth_cert(client.chain.clone(), client.key.clone_key())
                     .unwrap();
+                client.kx_selector = tls::KEY_SHARES;
                 Ok((client, server))
             }
 
@@ -483,11 +485,12 @@ macro_rules! __conformance_peer_identity_tests {
                         .with_peer_identity(second.clone())
                         .build()
                         .unwrap();
-                let client = tls::client_builder(&policy(false))
+                let mut client = tls::client_builder(&policy(false))
                     .unwrap()
                     .dangerous()
                     .with_custom_certificate_verifier(verifier)
                     .with_no_client_auth();
+                client.kx_selector = tls::KEY_SHARES;
                 let (_, server) =
                     server_identity_configs(&policy(false), &pki, &pki, None).unwrap();
                 test_support::drive_typed(client, server).unwrap();
@@ -690,11 +693,12 @@ macro_rules! __conformance_peer_identity_tests {
                         .unwrap()
                         .build()
                         .unwrap();
-                let client = tls::client_builder(&policy(false))
+                let mut client = tls::client_builder(&policy(false))
                     .unwrap()
                     .dangerous()
                     .with_custom_certificate_verifier(to_host)
                     .with_no_client_auth();
+                client.kx_selector = tls::KEY_SHARES;
                 test_support::drive_typed(client, server).unwrap();
                 assert_eq!(check.calls(), 0);
             }
