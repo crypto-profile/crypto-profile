@@ -5,7 +5,7 @@ use crypto_profile_awslc4::{Linkage, Module, ModuleLine, awslc_version, certific
 #[test]
 fn reports_the_linked_release() {
     assert_eq!(awslc_version(), aws_lc_rs::awslc_version());
-    assert_eq!(awslc_version(), "4.2.0");
+    assert_eq!(awslc_version(), "4.3.0");
 }
 
 #[test]
