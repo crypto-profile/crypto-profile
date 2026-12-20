@@ -2,7 +2,8 @@
 use crate::tls::{CertificateKey, Policy, load_private_key};
 use crate::{
     AeadAlgorithm, Algorithm, Approval, CryptoError, Family, HashAlgorithm, KdfAlgorithm,
-    KeyAgreementAlgorithm, MacAlgorithm, Options, Profile, SignatureAlgorithm, TlsError,
+    KemAlgorithm, KeyAgreementAlgorithm, MacAlgorithm, Options, Profile, SignatureAlgorithm,
+    TlsError,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
@@ -166,6 +167,8 @@ pub struct Admitted {
     aeads: Vec<AeadAlgorithm>,
     hashes: Vec<HashAlgorithm>,
     signatures: Vec<SignatureAlgorithm>,
+    kems: Vec<KemAlgorithm>,
+    kem_direct: Vec<KemAlgorithm>,
     excluded: Vec<Algorithm>,
 }
 
@@ -182,6 +185,8 @@ pub fn admit(profile: Profile, options: Options) -> Admitted {
         aeads: s.aeads,
         hashes: s.hashes,
         signatures: s.signatures,
+        kems: s.kems,
+        kem_direct: s.kem_direct,
         excluded: s.excluded,
     }
 }
@@ -227,6 +232,16 @@ impl Admitted {
         &self.signatures
     }
 
+    /// The ML-KEM parameter sets the profile admits for key derivation, in preference order.
+    pub fn kems(&self) -> &[KemAlgorithm] {
+        &self.kems
+    }
+
+    /// The ML-KEM parameter sets the profile admits as direct AEAD keys, in preference order.
+    pub fn kem_direct(&self) -> &[KemAlgorithm] {
+        &self.kem_direct
+    }
+
     /// Entries unavailable on the module line, in family and preference order.
     pub fn excluded(&self) -> &[Algorithm] {
         &self.excluded
@@ -268,6 +283,18 @@ impl Admitted {
         self.admit_one(self.signatures.contains(&s), Algorithm::Signature(s))
     }
 
+    /// Refuses an ML-KEM parameter set the profile does not admit, and one the module line lacks
+    /// with `CryptoError::Unavailable`.
+    pub fn admit_kem(&self, k: KemAlgorithm) -> Result<(), CryptoError> {
+        self.admit_one(self.kems.contains(&k), Algorithm::Kem(k))
+    }
+
+    /// Refuses an ML-KEM parameter set the profile does not admit as a direct AEAD key, and one
+    /// the module line lacks with `CryptoError::Unavailable`.
+    pub fn admit_kem_direct(&self, k: KemAlgorithm) -> Result<(), CryptoError> {
+        self.admit_one(self.kem_direct.contains(&k), Algorithm::KemDirect(k))
+    }
+
     fn cells(&self, family: Family) -> Result<Vec<Algorithm>, CryptoError> {
         match family {
             Family::Mac => Ok(self.macs.iter().map(|m| Algorithm::Mac(*m)).collect()),
@@ -284,6 +311,13 @@ impl Admitted {
                 .iter()
                 .map(|s| Algorithm::Signature(*s))
                 .collect()),
+            Family::Kem => Ok(self.kems.iter().map(|k| Algorithm::Kem(*k)).collect()),
+            Family::KemDerive => Ok(self.kems.iter().map(|k| Algorithm::KemDerive(*k)).collect()),
+            Family::KemDirect => Ok(self
+                .kem_direct
+                .iter()
+                .map(|k| Algorithm::KemDirect(*k))
+                .collect()),
             _ => Err(CryptoError::FamilyNotAdmitted(family)),
         }
     }
@@ -299,6 +333,10 @@ impl Admitted {
         self.hashes.retain(|h| Algorithm::Hash(*h) != algorithm);
         self.signatures
             .retain(|s| Algorithm::Signature(*s) != algorithm);
+        self.kems
+            .retain(|k| Algorithm::Kem(*k) != algorithm && Algorithm::KemDerive(*k) != algorithm);
+        self.kem_direct
+            .retain(|k| Algorithm::KemDirect(*k) != algorithm);
         self
     }
 
@@ -341,6 +379,9 @@ fn admitted_approved_given(
         Family::Aead,
         Family::Hash,
         Family::Signature,
+        Family::Kem,
+        Family::KemDerive,
+        Family::KemDirect,
     ] {
         if !families.contains(&f) {
             continue;
@@ -365,8 +406,8 @@ fn admitted_approved_given(
 /// `Family::Kdf`, with `CryptoError::KdfInfoMayBeEmpty` if `a`'s profile admits KDFs and an empty
 /// `info`, which the module does not approve (`unrestricted`); then unless every algorithm `a`
 /// admits in each named family is `Approved` for the running module, walking `Family::Mac`,
-/// `Family::Kdf`, `Family::KeyAgreement`, `Family::Aead`, `Family::Hash`, then
-/// `Family::Signature`, and failing on the first that is not. Asserting nothing approves
+/// `Family::Kdf`, `Family::KeyAgreement`, `Family::Aead`, `Family::Hash`,
+/// `Family::Signature`, `Family::Kem`, `Family::KemDerive`, then `Family::KemDirect`, and failing on the first that is not. Asserting nothing approves
 /// nothing: an empty `families`, or a named family `a` admits nothing in, is not a refusal.
 /// Independent of `assert_module_approves`.
 pub fn assert_admitted_approved(a: &Admitted, families: &[Family]) -> Result<(), CryptoError> {
@@ -1545,13 +1586,16 @@ mod admitted_tests {
         );
     }
 
-    const NON_TLS: [Family; 6] = [
+    const NON_TLS: [Family; 9] = [
         Family::Mac,
         Family::Kdf,
         Family::KeyAgreement,
         Family::Aead,
         Family::Hash,
         Family::Signature,
+        Family::Kem,
+        Family::KemDerive,
+        Family::KemDirect,
     ];
     const TLS: [Family; 5] = [
         Family::Version,
@@ -1653,6 +1697,86 @@ mod admitted_tests {
     }
 
     #[test]
+    fn kem_families_are_walked_only_when_named() {
+        let a = admit(Profile::Fips1403, Options::default());
+        let k = KemAlgorithm::MlKem1024;
+        let line_4 = |x: Algorithm| match x {
+            Algorithm::KemDirect(_) => Approval::Unverified,
+            _ => approved(x),
+        };
+        let line_3 = |x: Algorithm| match x {
+            Algorithm::KemDerive(_) | Algorithm::KemDirect(_) => Approval::Unverified,
+            _ => approved(x),
+        };
+        assert_eq!(
+            admitted_approved_given(
+                true,
+                &a,
+                &[Family::Kem, Family::KemDerive, Family::Kdf],
+                line_4
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            admitted_approved_given(
+                true,
+                &a,
+                &[Family::Kem, Family::KemDerive, Family::Kdf],
+                line_3
+            ),
+            Err(CryptoError::NotApproved {
+                algorithm: Algorithm::KemDerive(k),
+                approval: Approval::Unverified,
+            })
+        );
+        for cell in [&line_4 as &dyn Fn(Algorithm) -> Approval, &line_3] {
+            assert_eq!(
+                admitted_approved_given(true, &a, &[Family::KemDirect], cell),
+                Err(CryptoError::NotApproved {
+                    algorithm: Algorithm::KemDirect(k),
+                    approval: Approval::Unverified,
+                })
+            );
+            assert_eq!(
+                admitted_approved_given(true, &a, &[Family::Kem], cell),
+                Ok(())
+            );
+            assert_eq!(admitted_approved_given(true, &a, &[], cell), Ok(()));
+        }
+    }
+
+    #[test]
+    fn admit_kem_refuses_outside_the_profile() {
+        let a = admit(Profile::Cnsa2, Options::default());
+        assert_eq!(a.admit_kem(KemAlgorithm::MlKem1024), Ok(()));
+        assert_eq!(
+            a.admit_kem(KemAlgorithm::MlKem768),
+            Err(CryptoError::NotInProfile {
+                profile: Profile::Cnsa2,
+                algorithm: Algorithm::Kem(KemAlgorithm::MlKem768),
+            })
+        );
+        assert_eq!(
+            a.admit_kem_direct(KemAlgorithm::MlKem1024),
+            Err(CryptoError::NotInProfile {
+                profile: Profile::Cnsa2,
+                algorithm: Algorithm::KemDirect(KemAlgorithm::MlKem1024),
+            })
+        );
+        let without = admit(Profile::Fips1403, Options::default())
+            .without(Algorithm::KemDerive(KemAlgorithm::MlKem512))
+            .without(Algorithm::KemDirect(KemAlgorithm::MlKem1024));
+        assert_eq!(
+            without.kems(),
+            [KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768]
+        );
+        assert_eq!(
+            without.kem_direct(),
+            [KemAlgorithm::MlKem768, KemAlgorithm::MlKem512]
+        );
+    }
+
+    #[test]
     fn asserting_nothing_approves_nothing() {
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
@@ -1689,6 +1813,8 @@ mod admitted_tests {
             aeads: vec![],
             hashes: vec![],
             signatures: vec![],
+            kems: vec![],
+            kem_direct: vec![],
             ..admit(Profile::Unrestricted, Options::default())
         };
         assert_eq!(

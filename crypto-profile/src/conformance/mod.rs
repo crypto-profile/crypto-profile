@@ -1230,6 +1230,45 @@ macro_rules! conformance_tests {
         }
 
         #[test]
+        fn conformance_kem_refusal_matrix() {
+            let golden = $crate::conformance::golden::KEM_GOLDEN
+                .iter()
+                .zip($crate::conformance::golden::KEM_DIRECT_GOLDEN);
+            for (&(p, kems), &(direct_p, direct)) in golden {
+                assert_eq!(p, direct_p);
+                for unclassified in [false, true] {
+                    let mut o = Options::default();
+                    o.cnsa1_unclassified_nss = unclassified;
+                    let a = admit(p, o);
+                    assert_eq!(a.kems(), kems, "{p} {o}");
+                    assert_eq!(a.kem_direct(), direct, "{p} {o}");
+                    for &k in KemAlgorithm::ALL {
+                        let refusal = |admitted: bool, algorithm| {
+                            if admitted {
+                                Ok(())
+                            } else {
+                                Err(CryptoError::NotInProfile {
+                                    profile: p,
+                                    algorithm,
+                                })
+                            }
+                        };
+                        assert_eq!(
+                            a.admit_kem(k),
+                            refusal(kems.contains(&k), Algorithm::Kem(k)),
+                            "{p} {o} {k:?}"
+                        );
+                        assert_eq!(
+                            a.admit_kem_direct(k),
+                            refusal(direct.contains(&k), Algorithm::KemDirect(k)),
+                            "{p} {o} {k:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn conformance_hash_refusal_matrix() {
             for &(p, off, on) in $crate::conformance::golden::HASH_GOLDEN {
                 for (unclassified, admitted) in [(false, off), (true, on)] {
@@ -1761,6 +1800,18 @@ macro_rules! conformance_tests {
                                 Some(CryptoError::Unavailable(a))
                             );
                         }
+                    }
+                    Algorithm::Kem(k) | Algorithm::KemDerive(k) => {
+                        assert!(cap.available, "{a:?}");
+                        let unrestricted = admit(Profile::Unrestricted, Options::default());
+                        assert_eq!(unrestricted.admit_kem(k), Ok(()), "{a:?}");
+                        assert!(unrestricted.kems().contains(&k), "{a:?}");
+                    }
+                    Algorithm::KemDirect(k) => {
+                        assert!(cap.available, "{a:?}");
+                        let unrestricted = admit(Profile::Unrestricted, Options::default());
+                        assert_eq!(unrestricted.admit_kem_direct(k), Ok(()), "{a:?}");
+                        assert!(unrestricted.kem_direct().contains(&k), "{a:?}");
                     }
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
