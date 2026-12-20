@@ -317,8 +317,8 @@ pub enum CryptoError {
         /// The AEAD algorithm.
         algorithm: AeadAlgorithm,
     },
-    /// An ML-KEM encapsulation key that is not valid for the algorithm: wrong length, or a
-    /// coefficient not reduced modulo q (FIPS 203 §7.2).
+    /// An ML-KEM encapsulation key that is not valid for the algorithm: wrong length, a
+    /// coefficient not reduced modulo q (FIPS 203 §7.2), or the module refuses it.
     KemEncapsulationKey {
         /// The KEM algorithm.
         algorithm: KemAlgorithm,

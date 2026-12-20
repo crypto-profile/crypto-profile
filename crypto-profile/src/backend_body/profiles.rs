@@ -232,7 +232,7 @@ impl Admitted {
         &self.signatures
     }
 
-    /// The ML-KEM parameter sets the profile admits for key derivation, in preference order.
+    /// The ML-KEM parameter sets the profile admits, in preference order.
     pub fn kems(&self) -> &[KemAlgorithm] {
         &self.kems
     }
@@ -354,6 +354,18 @@ impl Admitted {
     }
 }
 
+const WALKED: [Family; 9] = [
+    Family::Mac,
+    Family::Kdf,
+    Family::KeyAgreement,
+    Family::Aead,
+    Family::Hash,
+    Family::Signature,
+    Family::Kem,
+    Family::KemDerive,
+    Family::KemDirect,
+];
+
 fn admitted_approved_given(
     fips_mode: bool,
     a: &Admitted,
@@ -363,8 +375,8 @@ fn admitted_approved_given(
     if !fips_mode {
         return Err(CryptoError::NotFips);
     }
-    for f in families {
-        a.cells(*f)?;
+    if let Some(f) = families.iter().find(|f| !WALKED.contains(f)) {
+        return Err(CryptoError::FamilyNotAdmitted(*f));
     }
     if families.contains(&Family::Kdf)
         && crypto_profile::kdf_info_may_be_empty(a.profile)
@@ -372,17 +384,7 @@ fn admitted_approved_given(
     {
         return Err(CryptoError::KdfInfoMayBeEmpty { profile: a.profile });
     }
-    for f in [
-        Family::Mac,
-        Family::Kdf,
-        Family::KeyAgreement,
-        Family::Aead,
-        Family::Hash,
-        Family::Signature,
-        Family::Kem,
-        Family::KemDerive,
-        Family::KemDirect,
-    ] {
+    for f in WALKED {
         if !families.contains(&f) {
             continue;
         }
@@ -405,11 +407,12 @@ fn admitted_approved_given(
 /// instead, and any family this backend does not walk); then, when `families` names
 /// `Family::Kdf`, with `CryptoError::KdfInfoMayBeEmpty` if `a`'s profile admits KDFs and an empty
 /// `info`, which the module does not approve (`unrestricted`); then unless every algorithm `a`
-/// admits in each named family is `Approved` for the running module, walking `Family::Mac`,
-/// `Family::Kdf`, `Family::KeyAgreement`, `Family::Aead`, `Family::Hash`,
-/// `Family::Signature`, `Family::Kem`, `Family::KemDerive`, then `Family::KemDirect`, and failing on the first that is not. Asserting nothing approves
-/// nothing: an empty `families`, or a named family `a` admits nothing in, is not a refusal.
-/// Independent of `assert_module_approves`.
+/// admits in each named family is `Approved` for the running module. The walk, which is also the
+/// set of families it accepts, is `Family::Mac`, `Family::Kdf`, `Family::KeyAgreement`,
+/// `Family::Aead`, `Family::Hash`, `Family::Signature`, `Family::Kem`, `Family::KemDerive`, then
+/// `Family::KemDirect`; it fails on the first algorithm that is not `Approved`. Asserting nothing
+/// approves nothing: an empty `families`, or a named family `a` admits nothing in, is not a
+/// refusal. Independent of `assert_module_approves`.
 pub fn assert_admitted_approved(a: &Admitted, families: &[Family]) -> Result<(), CryptoError> {
     admitted_approved_given(aws_lc_rs::try_fips_mode().is_ok(), a, families, |x| {
         crypto_profile::capability(crate::MODULE, x).approval
@@ -1586,17 +1589,7 @@ mod admitted_tests {
         );
     }
 
-    const NON_TLS: [Family; 9] = [
-        Family::Mac,
-        Family::Kdf,
-        Family::KeyAgreement,
-        Family::Aead,
-        Family::Hash,
-        Family::Signature,
-        Family::Kem,
-        Family::KemDerive,
-        Family::KemDirect,
-    ];
+    const NON_TLS: [Family; 9] = WALKED;
     const TLS: [Family; 5] = [
         Family::Version,
         Family::CipherSuite,
@@ -1694,6 +1687,38 @@ mod admitted_tests {
             admitted_approved_given(true, &u, &[Family::KxGroup, Family::Version], approved),
             Err(CryptoError::FamilyNotAdmitted(Family::KxGroup))
         );
+    }
+
+    #[test]
+    fn every_family_cells_accepts_is_walked() {
+        let every = [
+            Family::Version,
+            Family::CipherSuite,
+            Family::KxGroup,
+            Family::SignatureScheme,
+            Family::KeyAlgorithm,
+            Family::Mac,
+            Family::Kdf,
+            Family::KeyAgreement,
+            Family::Aead,
+            Family::Hash,
+            Family::Signature,
+            Family::Kem,
+            Family::KemDerive,
+            Family::KemDirect,
+        ];
+        let a = admit(Profile::Fips1403, Options::default());
+        for f in every {
+            let Ok(cells) = a.cells(f) else { continue };
+            assert!(!cells.is_empty(), "{f:?}");
+            assert!(
+                matches!(
+                    admitted_approved_given(true, &a, &[f], |_| Approval::Unverified),
+                    Err(CryptoError::NotApproved { .. })
+                ),
+                "{f:?}"
+            );
+        }
     }
 
     #[test]

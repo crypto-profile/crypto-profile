@@ -64,7 +64,7 @@ pub fn ecdh_shared_secret(
 /// KDF over it. Never compiled outside `test` and `test-support`.
 pub fn kem_shared_secret(
     k: &crate::kem::SharedKey,
-) -> zeroize::Zeroizing<[u8; crate::KemAlgorithm::SHARED_KEY_LEN]> {
+) -> Box<zeroize::Zeroizing<[u8; crate::KemAlgorithm::SHARED_KEY_LEN]>> {
     k.secret()
 }
 

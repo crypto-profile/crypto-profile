@@ -406,7 +406,7 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
 ///   named on p. 11, preferred by ISM-1771 (p. 15) and ISM-0998 (p. 16), and required for TLS by ISM-1369 (p. 20).
 ///   AES-128 "will not be approved beyond 2030" (p. 11). ChaCha20-Poly1305 excluded: p. 6 and
 ///   ISM-0471 (p. 7).
-/// - KEMs: ML-KEM-1024 and ML-KEM-768: ISM (December 2026) p. 5 and p. 10, ISM-1995 (p. 10).
+/// - KEMs: ML-KEM-1024 and ML-KEM-768: ISM p. 5 and p. 10, ISM-1995 (p. 10).
 ///   ML-KEM-768 "will not be approved beyond 2030" (p. 10). ML-KEM-512 excluded: not named.
 /// - KEM direct exit: ML-KEM-1024 and ML-KEM-768: ISM p. 5, "encapsulating encryption session
 ///   keys"; our reading is that K is the session key.

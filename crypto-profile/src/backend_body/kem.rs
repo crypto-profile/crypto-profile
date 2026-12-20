@@ -79,13 +79,14 @@ fn ek_is_valid(k: KemAlgorithm, ek: &[u8]) -> bool {
         && module(k).is_ok_and(|m| km::EncapsulationKey::new(m, ek).is_ok())
 }
 
-/// A shared key K, 32 bytes, zeroized on drop. It has no byte accessor: K leaves only through
-/// [`SharedKey::derive`] or [`SharedKey::into_aead_key`], each consuming it, and only under the
-/// profile and options it was made under. `Debug` prints its parameter set only.
+/// A shared key K, 32 bytes held on the heap, zeroized on drop. It has no byte accessor: K
+/// leaves only through [`SharedKey::derive`] or [`SharedKey::into_aead_key`], each consuming it,
+/// and only under the profile and options it was made under. `Debug` prints its parameter set
+/// only.
 pub struct SharedKey {
     algorithm: KemAlgorithm,
     binding: Binding,
-    secret: Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]>,
+    secret: Box<Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]>>,
 }
 
 impl fmt::Debug for SharedKey {
@@ -94,17 +95,27 @@ impl fmt::Debug for SharedKey {
     }
 }
 
+fn heap_secret(
+    k: &[u8],
+) -> Result<Box<Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]>>, CryptoError> {
+    if k.len() != KemAlgorithm::SHARED_KEY_LEN {
+        return Err(CryptoError::Primitive);
+    }
+    let mut secret = Box::new(Zeroizing::new([0; KemAlgorithm::SHARED_KEY_LEN]));
+    secret.copy_from_slice(k);
+    Ok(secret)
+}
+
 impl SharedKey {
-    fn new(algorithm: KemAlgorithm, binding: Binding, k: &[u8]) -> Result<Self, CryptoError> {
-        let mut secret = Zeroizing::new([0; KemAlgorithm::SHARED_KEY_LEN]);
-        if k.len() != secret.len() {
-            return Err(CryptoError::Primitive);
-        }
-        secret.copy_from_slice(k);
+    fn new(
+        algorithm: KemAlgorithm,
+        binding: Binding,
+        k: &km::SharedSecret,
+    ) -> Result<Self, CryptoError> {
         Ok(Self {
             algorithm,
             binding,
-            secret,
+            secret: heap_secret(k.as_ref())?,
         })
     }
 
@@ -144,7 +155,7 @@ impl SharedKey {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn secret(&self) -> Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]> {
+    pub(crate) fn secret(&self) -> Box<Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]>> {
         self.secret.clone()
     }
 }
@@ -210,7 +221,7 @@ impl EncapsulationKey {
         let key = km::EncapsulationKey::new(module(self.algorithm)?, &self.bytes)
             .map_err(|_| CryptoError::Primitive)?;
         let (ciphertext, k) = key.encapsulate().map_err(|_| CryptoError::Primitive)?;
-        let shared = SharedKey::new(self.algorithm, self.binding, k.as_ref())?;
+        let shared = SharedKey::new(self.algorithm, self.binding, &k)?;
         Ok((ciphertext.as_ref().to_vec(), shared))
     }
 }
@@ -223,20 +234,16 @@ struct Inner {
 }
 
 impl Inner {
-    fn generate(
-        a: &Admitted,
-        algorithm: KemAlgorithm,
-    ) -> Result<(Self, Zeroizing<Vec<u8>>), CryptoError> {
+    fn generate(a: &Admitted, algorithm: KemAlgorithm) -> Result<Self, CryptoError> {
         a.admit_kem(algorithm)?;
         let key = km::DecapsulationKey::generate(module(algorithm)?)
             .map_err(|_| CryptoError::Primitive)?;
-        let dk = key.key_bytes().map_err(|_| CryptoError::Primitive)?;
         let ek = key
             .encapsulation_key()
             .and_then(|e| e.key_bytes())
             .map_err(|_| CryptoError::Primitive)?;
         let binding = Binding::of(a);
-        let inner = Self {
+        Ok(Self {
             algorithm,
             binding,
             key,
@@ -245,8 +252,7 @@ impl Inner {
                 binding,
                 bytes: ek.as_ref().to_vec(),
             },
-        };
-        Ok((inner, Zeroizing::new(dk.as_ref().to_vec())))
+        })
     }
 
     fn decapsulate(&self, a: &Admitted, ciphertext: &[u8]) -> Result<SharedKey, CryptoError> {
@@ -261,7 +267,7 @@ impl Inner {
             .key
             .decapsulate(ciphertext.into())
             .map_err(|_| CryptoError::Primitive)?;
-        SharedKey::new(self.algorithm, self.binding, k.as_ref())
+        SharedKey::new(self.algorithm, self.binding, &k)
     }
 }
 
@@ -283,8 +289,12 @@ impl DecapsulationKey {
     /// A fresh key for `algorithm`. Refuses a parameter set `a` does not admit
     /// (`Admitted::admit_kem`), then a module failure (`CryptoError::Primitive`).
     pub fn generate(a: &Admitted, algorithm: KemAlgorithm) -> Result<Self, CryptoError> {
-        let (inner, dk) = Inner::generate(a, algorithm)?;
-        Ok(Self { inner, dk })
+        let inner = Inner::generate(a, algorithm)?;
+        let dk = inner.key.key_bytes().map_err(|_| CryptoError::Primitive)?;
+        Ok(Self {
+            inner,
+            dk: Zeroizing::new(dk.as_ref().to_vec()),
+        })
     }
 
     /// Imports an expanded FIPS 203 decapsulation key: exactly
@@ -364,8 +374,9 @@ impl fmt::Debug for EphemeralDecapsulationKey {
 impl EphemeralDecapsulationKey {
     /// A fresh key for `algorithm`. Refuses as [`DecapsulationKey::generate`] does.
     pub fn generate(a: &Admitted, algorithm: KemAlgorithm) -> Result<Self, CryptoError> {
-        let (inner, _) = Inner::generate(a, algorithm)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner: Inner::generate(a, algorithm)?,
+        })
     }
 
     /// The key's encapsulation key, to send the peer.
@@ -374,7 +385,7 @@ impl EphemeralDecapsulationKey {
     }
 
     /// Decapsulates `ciphertext` to K and destroys the key. Refuses as
-    /// [`DecapsulationKey::decapsulate`] does.
+    /// [`DecapsulationKey::decapsulate`] does, and destroys the key on a refusal too.
     pub fn decapsulate(self, a: &Admitted, ciphertext: &[u8]) -> Result<SharedKey, CryptoError> {
         self.inner.decapsulate(a, ciphertext)
     }
@@ -394,7 +405,12 @@ mod tests {
     }
 
     fn rank_bytes(k: KemAlgorithm) -> usize {
-        k.encapsulation_key_len() - 32
+        match k {
+            K::MlKem512 => 768,
+            K::MlKem768 => 1152,
+            K::MlKem1024 => 1536,
+            _ => panic!("{k:?}"),
+        }
     }
 
     fn with_coefficient(ek: &[u8], index: usize, value: u16) -> Vec<u8> {
@@ -624,6 +640,49 @@ mod tests {
                 kem_shared_secret(&received),
                 "{k:?}"
             );
+        }
+    }
+
+    #[test]
+    fn heap_secret_takes_exactly_the_shared_key_length() {
+        let k: [u8; KemAlgorithm::SHARED_KEY_LEN] = std::array::from_fn(|i| i as u8);
+        let secret: Box<Zeroizing<[u8; KemAlgorithm::SHARED_KEY_LEN]>> = heap_secret(&k).unwrap();
+        assert_eq!(**secret, k);
+        for bad in [&k[..31], &[0; 33][..], &[]] {
+            assert_eq!(
+                heap_secret(bad).err(),
+                Some(CryptoError::Primitive),
+                "{}",
+                bad.len()
+            );
+        }
+    }
+
+    #[test]
+    fn from_bytes_admits_before_checking_the_key() {
+        let fips = admit(Profile::Fips1403, Options::default());
+        let refused = [(Profile::Bsi, K::ALL), (Profile::Cnsa2, &[K::MlKem768][..])];
+        for (p, kems) in refused {
+            let a = admit(p, Options::default());
+            for &k in kems {
+                let want = Some(CryptoError::NotInProfile {
+                    profile: p,
+                    algorithm: Algorithm::Kem(k),
+                });
+                let dk = DecapsulationKey::generate(&fips, k).unwrap();
+                let ek = dk.encapsulation_key().as_bytes();
+                let dk = dk.to_bytes();
+                assert_eq!(
+                    EncapsulationKey::from_bytes(&a, k, &ek[1..]).err(),
+                    want,
+                    "{p:?} {k:?}"
+                );
+                assert_eq!(
+                    DecapsulationKey::from_bytes(&a, k, &dk[1..]).err(),
+                    want,
+                    "{p:?} {k:?}"
+                );
+            }
         }
     }
 
