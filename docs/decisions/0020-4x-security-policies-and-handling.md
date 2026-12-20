@@ -50,6 +50,7 @@ Separately, the Microkosmos CBOM cross-check (mpe-es/microkosmos#180) found #101
    | `GcmTls12Records` | the four TLS 1.2 GCM suites | the provider's TLS 1.2 sealer | `gcm_seals_with_the_tls_1_2_unit_and_a_counter_nonce` |
    | `GcmTls13Records` | the two TLS 1.3 GCM suites | the provider's TLS 1.3 sealer | `gcm_seals_with_the_tls_1_3_unit` |
    | `GcmRandomIv` | `Aead` AES-GCM | `aead::Key` seals with `RandomizedNonceKey` | `only_aes_gcm_seals_inside_the_module` |
+| `KemEphemeralSingleUse` | `Kem` ML-KEM-512, -768, -1024 (4.x) | `EphemeralDecapsulationKey::decapsulate(self)` consumes the key | the `compile_fail,E0382` doc test in both backend `lib.rs` |
 
    The two GCM record tests seal through the provider's encrypter with nonce orders only the right module unit accepts: the TLS 1.2 unit refuses a decreasing counter that the TLS 1.3 unit and a plain AEAD key accept, and the TLS 1.3 unit refuses a repeated nonce and accepts an order the TLS 1.2 unit refuses.
 
