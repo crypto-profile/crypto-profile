@@ -1219,6 +1219,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_profile_lists_its_groups_in_the_rustls_server_rank_order() {
+        // rustls 0.23.49 `NamedGroup::rank` (src/msgs/enums.rs:266-278), which a server picks by.
+        fn rank(k: KxGroup) -> u8 {
+            match k {
+                KxGroup::MlKem1024
+                | KxGroup::Secp384r1MlKem1024
+                | KxGroup::X25519MlKem768
+                | KxGroup::Secp256r1MlKem768 => 0,
+                KxGroup::Secp384r1 => 1,
+                KxGroup::Secp256r1 | KxGroup::X25519 => 2,
+            }
+        }
+        for &p in Profile::ALL {
+            let g = p.spec().kx_groups;
+            assert!(g.windows(2).all(|w| rank(w[0]) <= rank(w[1])), "{p}: {g:?}");
+        }
+    }
+
     const M3S: Module = Module {
         line: ModuleLine::AwsLcFips3,
         linkage: Linkage::Static,

@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.48 (src/crypto/ring/kx.rs; src/crypto/aws_lc_rs/mod.rs ring_shim;
+// Ported from rustls 0.23.49 (src/crypto/ring/kx.rs; src/crypto/aws_lc_rs/mod.rs ring_shim;
 // src/crypto/aws_lc_rs/pq/{mod,mlkem,hybrid}.rs), Copyright (c) 2016 Joseph Birr-Pixton, used
 // under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::rand::SystemRandom;
@@ -373,41 +373,53 @@ impl Layout {
     }
 }
 
-pub(crate) static X25519MLKEM768: &dyn SupportedKxGroup = &Hybrid {
-    classical: X25519,
-    post_quantum: MLKEM768,
-    name: NamedGroup::X25519MLKEM768,
-    layout: Layout {
-        classical_share_len: X25519_LEN,
-        post_quantum_client_share_len: MLKEM768_ENCAP_LEN,
-        post_quantum_server_share_len: MLKEM768_CIPHERTEXT_LEN,
-        post_quantum_first: true,
-    },
-};
+pub(crate) static X25519MLKEM768: &dyn SupportedKxGroup = &HYBRIDS[0];
+pub(crate) static SECP256R1MLKEM768: &dyn SupportedKxGroup = &HYBRIDS[1];
+pub(crate) static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &HYBRIDS[2];
 
-pub(crate) static SECP256R1MLKEM768: &dyn SupportedKxGroup = &Hybrid {
-    classical: SECP256R1,
-    post_quantum: MLKEM768,
-    name: NamedGroup::secp256r1MLKEM768,
-    layout: Layout {
-        classical_share_len: SECP256R1_LEN,
-        post_quantum_client_share_len: MLKEM768_ENCAP_LEN,
-        post_quantum_server_share_len: MLKEM768_CIPHERTEXT_LEN,
-        post_quantum_first: false,
+static HYBRIDS: [Hybrid; 3] = [
+    Hybrid {
+        classical: X25519,
+        post_quantum: MLKEM768,
+        name: NamedGroup::X25519MLKEM768,
+        layout: Layout {
+            classical_share_len: X25519_LEN,
+            post_quantum_client_share_len: MLKEM768_ENCAP_LEN,
+            post_quantum_server_share_len: MLKEM768_CIPHERTEXT_LEN,
+            post_quantum_first: true,
+        },
     },
-};
+    Hybrid {
+        classical: SECP256R1,
+        post_quantum: MLKEM768,
+        name: NamedGroup::secp256r1MLKEM768,
+        layout: Layout {
+            classical_share_len: SECP256R1_LEN,
+            post_quantum_client_share_len: MLKEM768_ENCAP_LEN,
+            post_quantum_server_share_len: MLKEM768_CIPHERTEXT_LEN,
+            post_quantum_first: false,
+        },
+    },
+    Hybrid {
+        classical: SECP384R1,
+        post_quantum: MLKEM1024,
+        name: NamedGroup::secp384r1MLKEM1024,
+        layout: Layout {
+            classical_share_len: SECP384R1_LEN,
+            post_quantum_client_share_len: MLKEM1024_ENCAP_LEN,
+            post_quantum_server_share_len: MLKEM1024_CIPHERTEXT_LEN,
+            post_quantum_first: false,
+        },
+    },
+];
 
-pub(crate) static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &Hybrid {
-    classical: SECP384R1,
-    post_quantum: MLKEM1024,
-    name: NamedGroup::Unknown(0x11ED),
-    layout: Layout {
-        classical_share_len: SECP384R1_LEN,
-        post_quantum_client_share_len: MLKEM1024_ENCAP_LEN,
-        post_quantum_server_share_len: MLKEM1024_CIPHERTEXT_LEN,
-        post_quantum_first: false,
-    },
-};
+/// The classical component of the provider's hybrid named `name`, if `name` is one.
+pub(crate) fn hybrid_classical(name: NamedGroup) -> Option<NamedGroup> {
+    HYBRIDS
+        .iter()
+        .find(|h| h.name == name)
+        .map(|h| h.classical.name())
+}
 
 #[cfg(test)]
 mod tests {
@@ -431,7 +443,22 @@ mod tests {
             assert_eq!(cp(g.name()), want);
             assert!(g.ffdhe_group().is_none(), "{want:#06x}");
         }
-        assert_eq!(SECP384R1MLKEM1024.name(), NamedGroup::Unknown(0x11ED));
+        assert_eq!(SECP384R1MLKEM1024.name(), NamedGroup::secp384r1MLKEM1024);
+    }
+
+    #[test]
+    fn each_hybrid_names_its_classical_component_and_nothing_else_has_one() {
+        for (g, want) in [
+            (X25519MLKEM768, Some(NamedGroup::X25519)),
+            (SECP256R1MLKEM768, Some(NamedGroup::secp256r1)),
+            (SECP384R1MLKEM1024, Some(NamedGroup::secp384r1)),
+            (MLKEM1024, None),
+            (X25519, None),
+            (SECP256R1, None),
+            (SECP384R1, None),
+        ] {
+            assert_eq!(hybrid_classical(g.name()), want, "{:?}", g.name());
+        }
     }
 
     #[test]

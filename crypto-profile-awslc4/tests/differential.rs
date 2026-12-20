@@ -4,7 +4,8 @@ use aws_lc_rs::signature::{self, KeyPair as _};
 use crypto_profile_awslc4::rustls;
 use crypto_profile_awslc4::test_support::{Pki, drive, pki, recording};
 use crypto_profile_awslc4::tls::{
-    Policy, client_builder, crypto_provider, server_builder, server_cert_verifier_builder,
+    KEY_SHARES, Policy, client_builder, crypto_provider, server_builder,
+    server_cert_verifier_builder,
 };
 use crypto_profile_awslc4::{
     CipherSuite as C, KxGroup as K, SignatureAlgorithm as S, TlsSignatureScheme as T,
@@ -133,11 +134,12 @@ fn ours_to_reference(c: &Case, p: &Pki) -> Result<([u16; 4], HandshakeKind), Str
         .build()
         .map_err(e)?;
     let (verifier, seen) = recording(inner);
-    let client = client_builder(&policy(c))
+    let mut client = client_builder(&policy(c))
         .map_err(e)?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
+    client.kx_selector = KEY_SHARES;
     drive(client, reference_server(c, p)?, &seen)
 }
 
@@ -156,6 +158,7 @@ fn cases() -> Vec<Case> {
     let p384 = (K::Secp384r1, 0x0018, rk::SECP384R1);
     for (group, cp, rg) in [
         (K::MlKem1024, 0x0202, rk::MLKEM1024),
+        (K::Secp384r1MlKem1024, 0x11ED, rk::SECP384R1MLKEM1024),
         (K::X25519MlKem768, 0x11EC, rk::X25519MLKEM768),
         (K::Secp256r1MlKem768, 0x11EB, rk::SECP256R1MLKEM768),
         p384,
@@ -381,7 +384,7 @@ fn cases() -> Vec<Case> {
 #[test]
 fn every_shared_group_suite_and_scheme_interoperates_both_ways() {
     let cases = cases();
-    assert_eq!(cases.len(), 6 + 9 + 11);
+    assert_eq!(cases.len(), 7 + 9 + 11);
     for c in &cases {
         let p = pki(S::EcdsaP384Sha384, c.key).unwrap();
         assert_eq!(
@@ -403,18 +406,12 @@ fn every_shared_component_classifies_fips_as_the_reference() {
         let ours = crypto_provider(&policy(c)).unwrap();
         assert_eq!(ours.cipher_suites[0].fips(), c.reference.0.fips(), "{c:?}");
         assert_eq!(ours.kx_groups[0].fips(), c.reference.1.fips(), "{c:?}");
+        assert_eq!(
+            (ours.secure_random.fips(), ours.key_provider.fips()),
+            (stock().secure_random.fips(), stock().key_provider.fips()),
+            "{c:?}"
+        );
     }
-    let mine = crypto_provider(&tls13(
-        C::Tls13Aes256GcmSha384,
-        K::Secp384r1MlKem1024,
-        vec![T::EcdsaNistp384Sha384],
-    ))
-    .unwrap();
-    assert_eq!(mine.kx_groups[0].fips(), rk::SECP384R1.fips());
-    assert_eq!(
-        (mine.secure_random.fips(), mine.key_provider.fips()),
-        (stock().secure_random.fips(), stock().key_provider.fips())
-    );
 }
 
 fn quic_fingerprint(k: &DirectionalKeys) -> Result<Vec<u8>, rustls::Error> {

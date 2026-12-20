@@ -1,4 +1,4 @@
-// Ported from rustls 0.23.48 (src/crypto/ring/quic.rs, included by src/crypto/aws_lc_rs/mod.rs;
+// Ported from rustls 0.23.49 (src/crypto/ring/quic.rs, included by src/crypto/aws_lc_rs/mod.rs;
 // the algorithms from src/crypto/aws_lc_rs/tls13.rs), Copyright (c) 2016 Joseph Birr-Pixton, used
 // under the MIT license. See LICENSE-THIRD-PARTY.
 use aws_lc_rs::aead;
@@ -241,7 +241,7 @@ mod tests {
     use super::super::tls13::{
         TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
     };
-    use crate::tls::{Policy, client_builder, server_builder};
+    use crate::tls::{KEY_SHARES, Policy, client_builder, server_builder};
     use crate::{
         CipherSuite as C, KxGroup as K, SignatureAlgorithm as S, TlsSignatureScheme as T,
         TlsVersion as V,
@@ -777,6 +777,7 @@ mod tests {
             .with_root_certificates(pki.roots)
             .with_no_client_auth();
         client.alpn_protocols = vec![b"h3".to_vec()];
+        client.kx_selector = KEY_SHARES;
         (client, server)
     }
 

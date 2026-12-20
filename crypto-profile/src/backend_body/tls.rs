@@ -1,4 +1,4 @@
-// Error mapping adapted from rustls 0.23.48, Copyright (c) 2016 Joseph Birr-Pixton,
+// Error mapping adapted from rustls 0.23.49, Copyright (c) 2016 Joseph Birr-Pixton,
 // MIT license. See LICENSE-THIRD-PARTY.
 //! TLS configuration from a [`Policy`]: which versions, cipher suites, key-exchange groups and
 //! handshake signature schemes a provider carries, in preference order.
@@ -338,7 +338,8 @@ fn versions(p: &Policy) -> Result<Vec<&'static rustls::SupportedProtocolVersion>
     p.versions.iter().map(|v| rustls_version(*v)).collect()
 }
 
-/// A client configuration builder on `p`.
+/// A client configuration builder on `p`. Set the built configuration's `kx_selector` to
+/// [`KEY_SHARES`]; [`assert_key_shares`] checks it.
 #[expect(clippy::disallowed_methods)]
 pub fn client_builder(
     p: &Policy,
@@ -404,6 +405,60 @@ pub fn assert_provider_matches(provider: &CryptoProvider, p: &Policy) -> Result<
         Ok(())
     } else {
         Err(CryptoError::PolicyDrift)
+    }
+}
+
+/// The key-share selector for a client configuration built on a policy. It sends a key share for
+/// rustls's `kx_hint` if the policy lists it: the group the server chose in the last TLS 1.3
+/// handshake with the same server name, when the session store holds one. Otherwise it sends one
+/// for the first group in policy order. It adds that group's classical component when the group
+/// is a hybrid and the policy lists the component too.
+/// rustls's default selector picks by its own post-quantum classification instead, so set
+/// `cfg.kx_selector = tls::KEY_SHARES` on every client configuration once it is built;
+/// [`assert_key_shares`] checks that it is set.
+pub static KEY_SHARES: &dyn rustls::client::KeyShareSelector = &SELECTOR;
+
+static SELECTOR: KeyShares = KeyShares { _not_zero_sized: 0 };
+
+// A zero-sized value can sit at any address, so `assert_key_shares` checks size as well as address.
+struct KeyShares {
+    _not_zero_sized: u8,
+}
+
+impl fmt::Debug for KeyShares {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("KeyShares")
+    }
+}
+
+impl rustls::client::KeyShareSelector for KeyShares {
+    fn select_key_shares(
+        &self,
+        hint: Option<usize>,
+        supported: &[&'static dyn rustls::crypto::SupportedKxGroup],
+    ) -> rustls::client::KeyShareSelection {
+        let first = hint.unwrap_or(0);
+        let selection = rustls::client::KeyShareSelection::new().with(first);
+        match supported
+            .get(first)
+            .and_then(|g| crate::provider::kx::hybrid_classical(g.name()))
+            .and_then(|c| supported.iter().position(|g| g.name() == c))
+        {
+            Some(component) => selection.with(component),
+            None => selection,
+        }
+    }
+}
+
+/// Refuses a client configuration whose `kx_selector` is not [`KEY_SHARES`], with
+/// `CryptoError::KeyShareSelector`. The selector must have `KEY_SHARES`'s address and size.
+pub fn assert_key_shares(cfg: &rustls::ClientConfig) -> Result<(), CryptoError> {
+    if std::ptr::addr_eq(cfg.kx_selector, KEY_SHARES)
+        && std::mem::size_of_val(cfg.kx_selector) == std::mem::size_of::<KeyShares>()
+    {
+        Ok(())
+    } else {
+        Err(CryptoError::KeyShareSelector)
     }
 }
 
@@ -1210,7 +1265,8 @@ impl From<Arc<dyn ClientCertVerifier>> for ClientVerifierInput {
     }
 }
 
-/// Completes a client builder with an owned verifier matching both rule and scheme set.
+/// Completes a client builder with an owned verifier matching both rule and scheme set. Set the
+/// built configuration's `kx_selector` to [`KEY_SHARES`]; [`assert_key_shares`] checks it.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
 #[expect(clippy::disallowed_methods)]
@@ -2536,12 +2592,13 @@ mod tests {
             )
             .unwrap()
         };
-        let client_config = client_builder
+        let mut client_config = client_builder
             .with_client_auth_cert(
                 client_pki.chain,
                 PrivateKeyDer::Pkcs8(client_pki.key.to_pkcs8_der().unwrap().to_vec().into()),
             )
             .unwrap();
+        client_config.kx_selector = KEY_SHARES;
         let server_builder = if server_checks_client {
             strict_server_builder(
                 strict,
@@ -2916,6 +2973,106 @@ mod tests {
         );
         let n = handshake(&client, &one13(K::Secp384r1MlKem1024), S::EcdsaP384Sha384).unwrap();
         assert_eq!(n.kx.iana(), 0x11ED);
+        assert_eq!(n.kind, rustls::HandshakeKind::FullWithHelloRetryRequest);
+    }
+
+    #[test]
+    fn the_key_share_selector_sends_the_first_group_and_its_hybrid_component() {
+        use rustls::client::KeyShareSelection as Sel;
+        let groups = |ks: &[K]| {
+            ks.iter()
+                .map(|k| rustls_group(*k).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let sel = |i: &[usize]| i.iter().fold(Sel::new(), |s, i| s.with(*i));
+        for (hint, ks, want) in [
+            (
+                None,
+                &[K::Secp384r1MlKem1024, K::MlKem1024, K::Secp384r1][..],
+                &[0, 2][..],
+            ),
+            (None, &[K::Secp384r1MlKem1024, K::MlKem1024], &[0]),
+            (None, &[K::X25519MlKem768, K::Secp256r1, K::X25519], &[0, 2]),
+            (
+                None,
+                &[K::Secp256r1MlKem768, K::X25519, K::Secp256r1],
+                &[0, 2],
+            ),
+            (
+                None,
+                &[K::MlKem1024, K::Secp384r1MlKem1024, K::Secp384r1],
+                &[0],
+            ),
+            (None, &[K::Secp256r1, K::Secp384r1], &[0]),
+            (Some(2), &[K::MlKem1024, K::Secp384r1, K::Secp256r1], &[2]),
+            (Some(1), &[K::Secp384r1, K::Secp384r1MlKem1024], &[1, 0]),
+            (None, &[], &[0]),
+        ] {
+            assert_eq!(
+                KEY_SHARES.select_key_shares(hint, &groups(ks)),
+                sel(want),
+                "{hint:?} {ks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn assert_key_shares_refuses_any_other_selector() {
+        #[derive(Debug)]
+        struct ZeroSized;
+        #[derive(Debug)]
+        struct SameSize(#[expect(dead_code)] u8);
+        impl rustls::client::KeyShareSelector for ZeroSized {
+            fn select_key_shares(
+                &self,
+                _: Option<usize>,
+                _: &[&'static dyn rustls::crypto::SupportedKxGroup],
+            ) -> rustls::client::KeyShareSelection {
+                rustls::client::KeyShareSelection::new().with(0)
+            }
+        }
+        impl rustls::client::KeyShareSelector for SameSize {
+            fn select_key_shares(
+                &self,
+                _: Option<usize>,
+                _: &[&'static dyn rustls::crypto::SupportedKxGroup],
+            ) -> rustls::client::KeyShareSelection {
+                rustls::client::KeyShareSelection::new().with(0)
+            }
+        }
+        static SAME_SIZE: SameSize = SameSize(0);
+        assert_eq!(std::mem::size_of::<ZeroSized>(), 0);
+        assert_eq!(
+            std::mem::size_of::<SameSize>(),
+            std::mem::size_of::<KeyShares>()
+        );
+        let mut cfg = client_builder(&one13(K::Secp384r1))
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let refused = Err(CryptoError::KeyShareSelector);
+        assert_eq!(assert_key_shares(&cfg), refused);
+        cfg.kx_selector = &rustls::client::PostQuantumAndClassical;
+        assert_eq!(assert_key_shares(&cfg), refused);
+        cfg.kx_selector = &ZeroSized;
+        assert_eq!(assert_key_shares(&cfg), refused);
+        cfg.kx_selector = &SAME_SIZE;
+        assert_eq!(assert_key_shares(&cfg), refused);
+        cfg.kx_selector = KEY_SHARES;
+        assert_eq!(assert_key_shares(&cfg), Ok(()));
+        assert_eq!(format!("{KEY_SHARES:?}"), "KeyShares");
+    }
+
+    #[test]
+    fn a_server_takes_the_group_rustls_ranks_highest_over_both_sides_order() {
+        let p = policy(
+            &[V::Tls13],
+            &[C::Tls13Aes256GcmSha384],
+            &[K::Secp256r1, K::Secp384r1],
+            T::ALL,
+        );
+        let n = handshake(&p, &p, S::EcdsaP384Sha384).unwrap();
+        assert_eq!(n.kx, K::Secp384r1);
         assert_eq!(n.kind, rustls::HandshakeKind::FullWithHelloRetryRequest);
     }
 

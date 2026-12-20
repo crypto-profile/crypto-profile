@@ -1,7 +1,7 @@
 #![allow(missing_docs)]
 use crypto_profile_awslc3::rustls;
 use crypto_profile_awslc3::test_support::{Pki, pki};
-use crypto_profile_awslc3::tls::{Policy, client_builder, server_builder};
+use crypto_profile_awslc3::tls::{KEY_SHARES, Policy, client_builder, server_builder};
 use crypto_profile_awslc3::{
     CipherSuite, KxGroup, SignatureAlgorithm, TlsSignatureScheme, TlsVersion,
 };
@@ -167,10 +167,11 @@ fn our_client_negotiates_secp384r1mlkem1024_with_openssl_s_server() -> Result<()
     listening
         .recv_timeout(LIMIT)
         .map_err(|x| format!("s_server did not listen within {LIMIT:?}: {x}"))?;
-    let cfg = client_builder(&policy())
+    let mut cfg = client_builder(&policy())
         .map_err(e)?
         .with_root_certificates(p.roots)
         .with_no_client_auth();
+    cfg.kx_selector = KEY_SHARES;
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), "localhost".try_into().map_err(e)?)
         .map_err(e)?;
     let mut sock = TcpStream::connect(("127.0.0.1", port)).map_err(e)?;
@@ -298,7 +299,8 @@ fn peer_certificate_cnsa1_p256_tls12_sha384() -> Result<(), String> {
                 .dangerous()
                 .with_custom_certificate_verifier(verifier)
         };
-        let cfg = builder.with_no_client_auth();
+        let mut cfg = builder.with_no_client_auth();
+        cfg.kx_selector = KEY_SHARES;
         let port = TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_err(e)?

@@ -154,6 +154,8 @@ pub enum CryptoError {
     PolicyDuplicate(Algorithm),
     /// A provider does not carry exactly a policy's algorithms.
     PolicyDrift,
+    /// A client configuration's key-share selector is not `tls::KEY_SHARES`.
+    KeyShareSelector,
     /// A TLS policy lists a version but names nothing in this family usable with it.
     PolicyVersionUnusable {
         /// The listed version.
@@ -366,6 +368,9 @@ impl fmt::Display for CryptoError {
             ),
             CryptoError::PolicyDrift => {
                 f.write_str("the provider does not carry exactly the policy's algorithms")
+            }
+            CryptoError::KeyShareSelector => {
+                f.write_str("the client configuration's key-share selector is not tls::KEY_SHARES")
             }
             CryptoError::NotFips => {
                 f.write_str("the AWS-LC FIPS module is not active, or the provider is not FIPS")
@@ -772,10 +777,14 @@ mod tests {
 
     #[test]
     fn every_other_display_text_is_pinned() {
-        let table: [(CryptoError, &str); 16] = [
+        let table: [(CryptoError, &str); 17] = [
             (
                 CryptoError::PolicyDrift,
                 "the provider does not carry exactly the policy's algorithms",
+            ),
+            (
+                CryptoError::KeyShareSelector,
+                "the client configuration's key-share selector is not tls::KEY_SHARES",
             ),
             (
                 CryptoError::KeyGeneration(Algorithm::Signature(SignatureAlgorithm::Ed25519)),

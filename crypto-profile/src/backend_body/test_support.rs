@@ -360,11 +360,12 @@ fn run(
             .build()
             .map_err(e)?,
     );
-    let client_cfg = client_builder(client)
+    let mut client_cfg = client_builder(client)
         .map_err(e)?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
+    client_cfg.kx_selector = crate::tls::KEY_SHARES;
     let ([version_cp, suite_cp, group_cp, scheme_cp], kind) = drive(client_cfg, server_cfg, &seen)?;
     let version = TlsVersion::ALL
         .iter()
@@ -738,8 +739,9 @@ pub fn peer_certificate_default_session_configs(
             key,
         )))
     };
-    let client =
+    let mut client =
         cb.with_client_cert_resolver(Arc::new(SingleCertAndKey::from(certified(client_pki)?)));
+    client.kx_selector = crate::tls::KEY_SHARES;
     let server = sb.with_cert_resolver(Arc::new(SingleCertAndKey::from(certified(server_pki)?)));
     Ok((client, server))
 }
