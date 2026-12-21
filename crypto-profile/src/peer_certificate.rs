@@ -222,7 +222,7 @@ static PREFERRED: PeerCertificateRule = PeerCertificateRule {
         RsaPkcs1(Sha512),
     ],
     citations: &[
-        "ASD ISM September 2026, ISM-1763 p. 8, ISM-1991 p. 9, ISM-1765 p. 10, ISM-1374 p. 20",
+        "ASD ISM December 2026, ISM-1763 p. 8, ISM-1991 p. 9, ISM-1765 p. 10, ISM-1374 p. 20",
     ],
 };
 static CNSA2: PeerCertificateRule = PeerCertificateRule {

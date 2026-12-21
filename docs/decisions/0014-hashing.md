@@ -83,3 +83,5 @@ No test allocates or feeds such a message.
 - Decisions 0008, 0010, 0012 and 0013 note what this decision settles.
 
 *(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): on 4.x the six hashes are `Approved` under Table 5 (#5596 p. 12, #5595 p. 16), as on 3.x.)*
+
+*(Amended 2026-12-21, #124: `preferred` now cites the December 2026 edition of the ISM, not September 2026. The quotes and pages in this decision (pp. 6 and 11) were re-read there and read the same.)*
