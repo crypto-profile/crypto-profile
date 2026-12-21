@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The ASD ISM citations move from the September 2026 edition to the December 2026 edition, first published 3 December 2026 (`docs/sources.md`, `docs/profiles.md`, the `preferred` doc comment and the `preferred` certificate citation). The Guidelines for cryptography are unchanged in every control and page the crate cites, and the December change log lists no cryptography amendment. No profile changes, and no cell moves (closes #124).
 - `crypto-profile-awslc4` takes `aws-lc-fips-sys` 0.14.5, through the exact pin #54 added (supersedes #132). It bundles AWS-LC 4.3.0, where 0.14.4 bundled 4.2.0. The crate treats the 4.3.0 build as covered by the 4.0.0 certificates, as it treated 4.2.0, and says that is its reading, not a CMVP statement (decision 0020 §6, amended). The module change is aarch64 DIT hardening in `aws-lc/crypto/fipsmodule/cpucap` (`cpu_aarch64.c`, `cpu_aarch64_apple.c`, `internal.h`: a nested-scope fix, memory clobbers on the DIT toggles, and a speculation barrier on Apple after enabling DIT); no other file under `crypto/fipsmodule` differs. The backend's build script accepts `aws_lc_fips_0_14_5_crypto`, and `awslc_version()` reports "4.3.0".
 
 ### Fixed

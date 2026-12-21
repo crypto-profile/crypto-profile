@@ -127,3 +127,5 @@ The ECDSA order is the order of each profile's key agreement curves (P-384, P-52
 - *(Amended 2026-11-04, #48:)* the TLS key provider refuses an ECDSA, Ed25519 or RSA private key whose structure this decision refuses on import, and an RSA key other than 2048, 3072 or 4096 bits with exponent 65537. Breaking, once, for 0.9.0 callers (`docs/usage.md` §15).
 
 *(Amended 2026-11-30, #81, [decision 0020](0020-4x-security-policies-and-handling.md): on 4.x every signature cell is `Approved` under Table 5, ECDSA, ML-DSA-87 and Ed25519 included; Table 14 lists EDDSA for signature generation and verification (#5596 p. 31, #5595 p. 39). Only #5314 leaves Ed25519 out.)*
+
+*(Amended 2026-12-21, #124: `preferred` now cites the December 2026 edition of the ISM, not September 2026. The controls and pages in the `preferred` row (ISM-1991 p. 9, ISM-1763 p. 8, ISM-1765 p. 10, pp. 5-6) were re-read there and read the same.)*

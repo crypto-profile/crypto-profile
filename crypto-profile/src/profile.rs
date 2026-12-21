@@ -372,7 +372,7 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
 
 /// `preferred`: the crate's recommendation. Not a government profile; see `docs/profiles.md`.
 ///
-/// "ISM" is ASD, *Information security manual, Guidelines for cryptography*, September 2026;
+/// "ISM" is ASD, *Information security manual, Guidelines for cryptography*, December 2026;
 /// SECRET-level controls ISM-1761 and ISM-1763 (p. 8), ISM-1765 (p. 10), ISM-1769 (p. 11).
 /// - TLS 1.3 only: ISM-1139, p. 19.
 /// - TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256: ISM-1369, p. 20; ISM-1769, p. 11.
