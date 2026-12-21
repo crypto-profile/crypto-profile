@@ -1,7 +1,8 @@
-//! A sealed box: an ephemeral P-384 ECDH to the recipient's static key, HKDF-SHA384
-//! keyed by a caller-chosen domain, and AES-256-GCM over the plaintext with the
+//! Sealed boxes. Version 1, in this module: an ephemeral P-384 ECDH to the recipient's static key,
+//! HKDF-SHA384 keyed by a caller-chosen domain, and AES-256-GCM over the plaintext with the
 //! caller's AAD. Wire format: version, ephemeral point, nonce, ciphertext, tag. Every operation
-//! refuses unless the profile admits ECDH on P-384, HKDF-SHA384 and AES-256-GCM.
+//! refuses unless the profile admits ECDH on P-384, HKDF-SHA384 and AES-256-GCM. Version 2, in
+//! [`mlkem`]: the same construction with ML-KEM-1024 key establishment.
 mod keys;
 
 pub use crypto_profile::sealbox_wire::{
@@ -151,6 +152,470 @@ pub fn open(
     let plaintext_len = opened.map_err(|_| CryptoError::SealOpen)?.len();
     buf.truncate(plaintext_len);
     Ok(buf)
+}
+
+pub mod mlkem {
+    //! A sealed box to a static ML-KEM-1024 key: an encapsulation to the recipient's encapsulation
+    //! key, HKDF-SHA384 over the shared key, keyed by a caller-chosen domain, and AES-256-GCM over
+    //! the plaintext with the caller's AAD. Wire format version 2: version, KEM ciphertext, nonce,
+    //! ciphertext, tag. Every operation refuses unless the profile admits ML-KEM-1024, HKDF-SHA384
+    //! and AES-256-GCM. Assurance that the owner of an encapsulation key the caller did not
+    //! generate holds its decapsulation key (RM3) is the integrator's job: `docs/profiles.md`
+    //! section 4, item 37.
+    pub use crypto_profile::sealbox_wire::{HEADER_LEN_MLKEM, KEM_CIPHERTEXT_LEN, VERSION_MLKEM};
+
+    use super::{
+        AEAD, KDF, KEY_LEN, NONCE_LEN, SealedBlob, aead_key, assert_fips_module, check_domain,
+        check_plaintext, kdf_spec,
+    };
+    use crate::kem::{DecapsulationKey, EncapsulationKey};
+    use crate::{Admitted, CryptoError};
+    use crypto_profile::KemAlgorithm;
+    use crypto_profile::sealbox_wire::{parse_blob_mlkem, sealed_len_mlkem};
+    use zeroize::Zeroizing;
+
+    const KDF_SUITE: &[u8] = b" ml-kem-1024 hkdf-sha384 aes-256-gcm";
+    const KEM: KemAlgorithm = KemAlgorithm::MlKem1024;
+
+    fn admit(a: &Admitted) -> Result<(), CryptoError> {
+        a.admit_kem(KEM)?;
+        a.admit_kdf(KDF)?;
+        a.admit_aead(AEAD)
+    }
+
+    fn check_recipient(algorithm: KemAlgorithm) -> Result<(), CryptoError> {
+        if algorithm != KEM {
+            return Err(CryptoError::SealKemAlgorithm { algorithm });
+        }
+        Ok(())
+    }
+
+    fn kdf_info(domain: &[u8], ciphertext: &[u8], recipient: &EncapsulationKey) -> Vec<u8> {
+        let ek = recipient.as_bytes();
+        let mut info =
+            Vec::with_capacity(domain.len() + KDF_SUITE.len() + ciphertext.len() + ek.len());
+        info.extend_from_slice(domain);
+        info.extend_from_slice(KDF_SUITE);
+        info.extend_from_slice(ciphertext);
+        info.extend_from_slice(ek);
+        info
+    }
+
+    /// Seals a non-empty `plaintext` to the ML-KEM-1024 key `recipient` under a non-empty
+    /// `domain`, authenticating `aad`. Refuses, in this order: outside FIPS mode
+    /// (`CryptoError::NotFips`); a profile that does not admit ML-KEM-1024, HKDF-SHA384 and
+    /// AES-256-GCM (`CryptoError::NotInProfile`); a `recipient` of another parameter set
+    /// (`CryptoError::SealKemAlgorithm`); an empty `domain` (`CryptoError::SealDomainEmpty`); an
+    /// empty `plaintext` (`CryptoError::SealPlaintext`); then whatever
+    /// [`EncapsulationKey::encapsulate`] refuses, a key made under another profile or options
+    /// (`CryptoError::KemBindingMismatch`) first; a module failure of the key derivation
+    /// (`CryptoError::Primitive`); then the AEAD's refusals: a plaintext over AES-256-GCM's limit
+    /// (`CryptoError::AeadPlaintextLength`), then `AeadLimit`, `AeadSeal` or `Random`.
+    pub fn seal(
+        a: &Admitted,
+        recipient: &EncapsulationKey,
+        domain: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<SealedBlob, CryptoError> {
+        assert_fips_module()
+            .and_then(|()| admit(a))
+            .and_then(|()| check_recipient(recipient.algorithm()))
+            .and_then(|()| check_domain(domain))
+            .and_then(|()| check_plaintext(plaintext))?;
+        let (ciphertext, shared) = recipient.encapsulate(a)?;
+        let info = kdf_info(domain, &ciphertext, recipient);
+        let okm = shared.derive(a, &kdf_spec(domain, &info), KEY_LEN)?;
+        let sealer = aead_key(a, okm.as_bytes())?;
+        let mut out = Zeroizing::new(Vec::with_capacity(sealed_len_mlkem(plaintext.len())));
+        out.push(VERSION_MLKEM);
+        out.extend_from_slice(&ciphertext);
+        out.extend_from_slice(&[0u8; NONCE_LEN]);
+        out.extend_from_slice(plaintext);
+        let (head, body) = out.split_at_mut(HEADER_LEN_MLKEM);
+        let (nonce, tag) = sealer.seal_in_place(aad, body)?;
+        head[1 + KEM_CIPHERTEXT_LEN..].copy_from_slice(&nonce);
+        out.extend_from_slice(&tag);
+        Ok(SealedBlob(std::mem::take(&mut *out)))
+    }
+
+    /// Opens a version-2 blob sealed to `recipient`'s encapsulation key under `domain` and `aad`.
+    /// Refuses outside FIPS mode, then a profile that does not admit ML-KEM-1024, HKDF-SHA384 and
+    /// AES-256-GCM, then a `recipient` of another parameter set
+    /// (`CryptoError::SealKemAlgorithm`), then an empty `domain` (`CryptoError::SealDomainEmpty`),
+    /// before reading the blob. Then the blob: an empty blob is `CryptoError::SealBlob`, a first
+    /// byte other than 2 is `CryptoError::SealVersion`, and a blob shorter than 1598 bytes is
+    /// `CryptoError::SealBlob`. Only then does decapsulation run, and it refuses a key made under another profile or options
+    /// (`CryptoError::KemBindingMismatch`). Any tampering the framing does not catch, a tampered
+    /// KEM ciphertext included, is `CryptoError::SealOpen`.
+    pub fn open(
+        a: &Admitted,
+        recipient: &DecapsulationKey,
+        domain: &[u8],
+        aad: &[u8],
+        blob: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        let ek = recipient.encapsulation_key();
+        let parts = assert_fips_module()
+            .and_then(|()| admit(a))
+            .and_then(|()| check_recipient(ek.algorithm()))
+            .and_then(|()| check_domain(domain))
+            .and_then(|()| parse_blob_mlkem(blob))?;
+        let shared = recipient.decapsulate(a, parts.kem_ciphertext)?;
+        let info = kdf_info(domain, parts.kem_ciphertext, ek);
+        let okm = shared.derive(a, &kdf_spec(domain, &info), KEY_LEN)?;
+        let opener = aead_key(a, okm.as_bytes())?;
+        let mut buf = Zeroizing::new(Vec::with_capacity(parts.sealed.len()));
+        buf.extend_from_slice(parts.sealed);
+        let opened = opener.open_in_place(&parts.nonce, aad, &mut buf[..]);
+        let plaintext_len = opened.map_err(|_| CryptoError::SealOpen)?.len();
+        buf.truncate(plaintext_len);
+        Ok(buf)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::kdf::Spec;
+        use crate::{Algorithm, Options, Profile};
+        use crypto_profile::conformance::__hex;
+        use crypto_profile::conformance::vectors::sealbox::mlkem as kat;
+        use crypto_profile::sealbox_wire::MIN_BLOB_LEN_MLKEM;
+        use crypto_profile::{AeadAlgorithm, KdfAlgorithm};
+
+        const K: KemAlgorithm = KemAlgorithm::MlKem1024;
+        const DOMAIN: &[u8] = b"sealbox-mlkem-test-domain";
+        const AAD: &[u8] = b"sealbox-mlkem-test-aad";
+        const TOKEN: &[u8] = b"sealbox-mlkem-plaintext-sentinel-0123456789";
+
+        fn fips() -> Admitted {
+            crate::admit(Profile::Fips1403, Options::default())
+        }
+
+        fn under(p: Profile) -> Admitted {
+            crate::admit(p, Options::default())
+        }
+
+        fn key(a: &Admitted) -> DecapsulationKey {
+            DecapsulationKey::generate(a, K).unwrap()
+        }
+
+        fn unhex(s: &str) -> Vec<u8> {
+            __hex::decode(s).unwrap()
+        }
+
+        fn kat_key() -> DecapsulationKey {
+            DecapsulationKey::from_bytes(&fips(), K, &unhex(kat::DECAPSULATION_KEY_HEX)).unwrap()
+        }
+
+        fn not_in_profile(profile: Profile, algorithm: Algorithm) -> CryptoError {
+            CryptoError::NotInProfile { profile, algorithm }
+        }
+
+        fn sealed(a: &Admitted, dk: &DecapsulationKey) -> Vec<u8> {
+            seal(a, dk.encapsulation_key(), DOMAIN, AAD, TOKEN)
+                .unwrap()
+                .into_bytes()
+        }
+
+        fn refusal(dk: &DecapsulationKey, blob: &[u8]) -> CryptoError {
+            open(&fips(), dk, DOMAIN, AAD, blob).unwrap_err()
+        }
+
+        #[test]
+        fn round_trips_under_every_admitting_profile() {
+            for p in [
+                Profile::Cnsa2,
+                Profile::Fips1403,
+                Profile::Preferred,
+                Profile::Unrestricted,
+            ] {
+                let a = under(p);
+                let dk = key(&a);
+                let blob = seal(&a, dk.encapsulation_key(), DOMAIN, AAD, TOKEN).unwrap();
+                assert_eq!(blob.as_bytes().len(), sealed_len_mlkem(TOKEN.len()), "{p}");
+                assert_eq!(blob.0.capacity(), blob.0.len(), "{p}");
+                assert_eq!(blob.as_bytes()[0], VERSION_MLKEM, "{p}");
+                let opened = open(&a, &dk, DOMAIN, AAD, blob.as_bytes()).unwrap();
+                assert_eq!(opened.as_slice(), TOKEN, "{p}");
+                assert_eq!(
+                    opened.capacity(),
+                    blob.as_bytes().len() - HEADER_LEN_MLKEM,
+                    "{p}"
+                );
+            }
+        }
+
+        #[test]
+        fn refuses_under_profiles_without_ml_kem_1024() {
+            let unrestricted = under(Profile::Unrestricted);
+            let dk = key(&unrestricted);
+            let blob = sealed(&unrestricted, &dk);
+            for p in [Profile::Bsi, Profile::Cnsa1, Profile::Fips1402] {
+                let a = under(p);
+                let refused = not_in_profile(p, Algorithm::Kem(K));
+                assert_eq!(
+                    seal(&a, dk.encapsulation_key(), DOMAIN, AAD, TOKEN).err(),
+                    Some(refused),
+                    "{p}"
+                );
+                assert_eq!(
+                    open(&a, &dk, DOMAIN, AAD, &blob).err(),
+                    Some(refused),
+                    "{p}"
+                );
+            }
+        }
+
+        #[test]
+        fn refusal_order() {
+            let dk = key(&fips());
+            let ek = dk.encapsulation_key();
+            let no_kdf = fips().without(Algorithm::Kdf(KDF));
+            let refused = not_in_profile(Profile::Fips1403, Algorithm::Kdf(KDF));
+            assert_eq!(seal(&no_kdf, ek, b"", b"", b"").err(), Some(refused));
+            assert_eq!(open(&no_kdf, &dk, b"", b"", b"").err(), Some(refused));
+
+            let aes = AeadAlgorithm::Aes256Gcm;
+            let no_aead = fips().without(Algorithm::Aead(aes));
+            let refused = not_in_profile(Profile::Fips1403, Algorithm::Aead(aes));
+            assert_eq!(seal(&no_aead, ek, b"", b"", b"").err(), Some(refused));
+            assert_eq!(open(&no_aead, &dk, b"", b"", b"").err(), Some(refused));
+
+            let neither = fips()
+                .without(Algorithm::Kdf(KDF))
+                .without(Algorithm::Aead(aes));
+            let refused = not_in_profile(Profile::Fips1403, Algorithm::Kdf(KDF));
+            assert_eq!(seal(&neither, ek, b"", b"", b"").err(), Some(refused));
+            assert_eq!(open(&neither, &dk, b"", b"", b"").err(), Some(refused));
+
+            let unrestricted = under(Profile::Unrestricted);
+            let dk768 = DecapsulationKey::generate(&unrestricted, KemAlgorithm::MlKem768).unwrap();
+            let refused = CryptoError::SealKemAlgorithm {
+                algorithm: KemAlgorithm::MlKem768,
+            };
+            assert_eq!(
+                seal(&unrestricted, dk768.encapsulation_key(), b"", b"", b"").err(),
+                Some(refused)
+            );
+            assert_eq!(
+                open(&unrestricted, &dk768, b"", b"", b"").err(),
+                Some(refused)
+            );
+
+            let cnsa1 = under(Profile::Cnsa1);
+            let refused = not_in_profile(Profile::Cnsa1, Algorithm::Kem(K));
+            assert_eq!(
+                seal(&cnsa1, dk768.encapsulation_key(), b"", b"", b"").err(),
+                Some(refused)
+            );
+            assert_eq!(open(&cnsa1, &dk768, b"", b"", b"").err(), Some(refused));
+
+            assert_eq!(
+                seal(&fips(), ek, b"", b"", b"").err(),
+                Some(CryptoError::SealDomainEmpty)
+            );
+            assert_eq!(
+                open(&fips(), &dk, b"", b"", b"").err(),
+                Some(CryptoError::SealDomainEmpty)
+            );
+            assert_eq!(
+                seal(&fips(), ek, DOMAIN, b"", b"").err(),
+                Some(CryptoError::SealPlaintext)
+            );
+            assert_eq!(
+                open(&fips(), &dk, DOMAIN, b"", b"").err(),
+                Some(CryptoError::SealBlob)
+            );
+        }
+
+        #[test]
+        fn domain_aad_and_recipient_separate() {
+            let dk = key(&fips());
+            let blob = sealed(&fips(), &dk);
+            assert_eq!(
+                open(&fips(), &dk, b"another domain", AAD, &blob).err(),
+                Some(CryptoError::SealOpen)
+            );
+            assert_eq!(
+                open(&fips(), &dk, DOMAIN, b"another aad", &blob).err(),
+                Some(CryptoError::SealOpen)
+            );
+            assert_eq!(refusal(&key(&fips()), &blob), CryptoError::SealOpen);
+        }
+
+        #[test]
+        fn opens_with_a_reloaded_key() {
+            let dk = key(&fips());
+            let blob = sealed(&fips(), &dk);
+            let reloaded = DecapsulationKey::from_bytes(&fips(), K, &dk.to_bytes()).unwrap();
+            assert_eq!(
+                open(&fips(), &reloaded, DOMAIN, AAD, &blob)
+                    .unwrap()
+                    .as_slice(),
+                TOKEN
+            );
+            let ek = EncapsulationKey::from_bytes(&fips(), K, dk.encapsulation_key().as_bytes())
+                .unwrap();
+            let blob = seal(&fips(), &ek, DOMAIN, AAD, TOKEN).unwrap();
+            assert_eq!(
+                open(&fips(), &reloaded, DOMAIN, AAD, blob.as_bytes())
+                    .unwrap()
+                    .as_slice(),
+                TOKEN
+            );
+        }
+
+        #[test]
+        fn empty_aad_binds() {
+            let dk = key(&fips());
+            let blob = seal(&fips(), dk.encapsulation_key(), DOMAIN, b"", TOKEN).unwrap();
+            assert_eq!(
+                open(&fips(), &dk, DOMAIN, b"", blob.as_bytes())
+                    .unwrap()
+                    .as_slice(),
+                TOKEN
+            );
+            assert_eq!(
+                open(&fips(), &dk, DOMAIN, b"x", blob.as_bytes()).err(),
+                Some(CryptoError::SealOpen)
+            );
+        }
+
+        #[test]
+        fn a_key_from_another_profile_is_refused() {
+            let unrestricted = under(Profile::Unrestricted);
+            let cnsa2 = under(Profile::Cnsa2);
+            let dk = key(&unrestricted);
+            let blob = sealed(&unrestricted, &dk);
+            let refused = CryptoError::KemBindingMismatch {
+                bound: Profile::Unrestricted,
+                bound_options: Options::default(),
+                given: Profile::Cnsa2,
+                given_options: Options::default(),
+            };
+            assert_eq!(
+                seal(&cnsa2, dk.encapsulation_key(), DOMAIN, AAD, TOKEN).err(),
+                Some(refused)
+            );
+            assert_eq!(open(&cnsa2, &dk, DOMAIN, AAD, &blob).err(), Some(refused));
+        }
+
+        #[test]
+        fn other_parameter_sets_are_refused() {
+            let unrestricted = under(Profile::Unrestricted);
+            for algorithm in [KemAlgorithm::MlKem768, KemAlgorithm::MlKem512] {
+                let dk = DecapsulationKey::generate(&unrestricted, algorithm).unwrap();
+                let blob = sealed(&unrestricted, &key(&unrestricted));
+                let refused = CryptoError::SealKemAlgorithm { algorithm };
+                assert_eq!(
+                    seal(&unrestricted, dk.encapsulation_key(), DOMAIN, AAD, TOKEN).err(),
+                    Some(refused)
+                );
+                assert_eq!(
+                    open(&unrestricted, &dk, DOMAIN, AAD, &blob).err(),
+                    Some(refused)
+                );
+            }
+        }
+
+        #[test]
+        fn one_byte_plaintext_round_trips() {
+            let dk = key(&fips());
+            let blob = seal(&fips(), dk.encapsulation_key(), DOMAIN, AAD, b"z").unwrap();
+            assert_eq!(blob.as_bytes().len(), 1598);
+            assert_eq!(blob.as_bytes().len(), MIN_BLOB_LEN_MLKEM);
+            assert_eq!(
+                open(&fips(), &dk, DOMAIN, AAD, blob.as_bytes())
+                    .unwrap()
+                    .as_slice(),
+                b"z"
+            );
+        }
+
+        #[test]
+        fn tampered_kem_ciphertext_fails_at_the_tag() {
+            let dk = key(&fips());
+            let blob = sealed(&fips(), &dk);
+            for i in [1, KEM_CIPHERTEXT_LEN, HEADER_LEN_MLKEM - 1, blob.len() - 1] {
+                let mut t = blob.clone();
+                t[i] ^= 1;
+                assert_eq!(refusal(&dk, &t), CryptoError::SealOpen, "{i}");
+            }
+        }
+
+        #[test]
+        fn short_and_long_blobs() {
+            let dk = key(&fips());
+            let blob = seal(&fips(), dk.encapsulation_key(), DOMAIN, AAD, b"z")
+                .unwrap()
+                .into_bytes();
+            assert_eq!(refusal(&dk, &blob[..blob.len() - 1]), CryptoError::SealBlob);
+            let mut long = blob.clone();
+            long.push(0);
+            assert_eq!(refusal(&dk, &long), CryptoError::SealOpen);
+        }
+
+        #[test]
+        fn cross_version_refusal() {
+            let v1_key = super::super::PrivateKey::generate(&fips()).unwrap();
+            let v1_blob =
+                super::super::seal(&fips(), v1_key.recipient(), DOMAIN, AAD, TOKEN).unwrap();
+            let dk = key(&fips());
+            assert_eq!(refusal(&dk, v1_blob.as_bytes()), CryptoError::SealVersion);
+            let v2_blob = sealed(&fips(), &dk);
+            assert_eq!(
+                super::super::open(&fips(), &v1_key, DOMAIN, AAD, &v2_blob).err(),
+                Some(CryptoError::SealVersion)
+            );
+        }
+
+        #[test]
+        fn a_non_canonical_ek_is_refused_before_any_seal() {
+            let mut ek = key(&fips()).encapsulation_key().as_bytes().to_vec();
+            ek[0] = 0x01;
+            ek[1] = (ek[1] & 0xF0) | 0x0D;
+            assert_eq!(
+                EncapsulationKey::from_bytes(&fips(), K, &ek).err(),
+                Some(CryptoError::KemEncapsulationKey { algorithm: K })
+            );
+        }
+
+        #[test]
+        fn kdf_inputs_reproduce_the_v2_layout() {
+            let dk = kat_key();
+            let blob = unhex(kat::BLOB_HEX);
+            let ciphertext = &blob[1..1 + KEM_CIPHERTEXT_LEN];
+            let info = kdf_info(kat::DOMAIN, ciphertext, dk.encapsulation_key());
+            let mut expected = kat::DOMAIN.to_vec();
+            expected.extend_from_slice(b" ml-kem-1024 hkdf-sha384 aes-256-gcm");
+            expected.extend_from_slice(ciphertext);
+            expected.extend_from_slice(dk.encapsulation_key().as_bytes());
+            assert_eq!(info, expected);
+            assert_eq!(info.capacity(), info.len());
+            assert_eq!(
+                kdf_spec(kat::DOMAIN, &info),
+                Spec::Hkdf {
+                    algorithm: KdfAlgorithm::HkdfSha384,
+                    salt: Some(kat::DOMAIN),
+                    info: &info,
+                }
+            );
+        }
+
+        #[test]
+        fn known_answer_blob_opens() {
+            let opened = open(
+                &fips(),
+                &kat_key(),
+                kat::DOMAIN,
+                kat::AAD,
+                &unhex(kat::BLOB_HEX),
+            )
+            .unwrap();
+            assert_eq!(opened.as_slice(), kat::PLAINTEXT);
+        }
+    }
 }
 
 #[cfg(test)]

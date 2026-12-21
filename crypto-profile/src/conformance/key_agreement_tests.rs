@@ -556,6 +556,34 @@ macro_rules! __conformance_key_agreement_tests {
         }
 
         #[test]
+        fn conformance_sealed_box_v2_known_answer_opens() {
+            use vectors::sealbox::mlkem as golden;
+            for p in [
+                Profile::Cnsa2,
+                Profile::Fips1403,
+                Profile::Preferred,
+                Profile::Unrestricted,
+            ] {
+                let a = admit(p, Options::default());
+                let key = kem::DecapsulationKey::from_bytes(
+                    &a,
+                    KemAlgorithm::MlKem1024,
+                    &unhex(golden::DECAPSULATION_KEY_HEX),
+                )
+                .unwrap_or_else(|e| panic!("{p}: {e}"));
+                let opened = sealbox::mlkem::open(
+                    &a,
+                    &key,
+                    golden::DOMAIN,
+                    golden::AAD,
+                    &unhex(golden::BLOB_HEX),
+                )
+                .unwrap_or_else(|e| panic!("{p}: {e}"));
+                assert_eq!(&opened[..], golden::PLAINTEXT, "{p}");
+            }
+        }
+
+        #[test]
         fn conformance_sealed_box_follows_the_profile() {
             let fips = fips();
             let key = sealbox::PrivateKey::generate(&fips).unwrap();

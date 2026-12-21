@@ -146,6 +146,50 @@ The SHA-3 examples carry no `"abc"` message, and the SHA-256 ones no empty messa
 
 The known answers in `conformance/mod.rs` (`vectors::sealbox`) are Maknae's sealed-box v1 vectors, produced by an independent implementation. `vectors::sealbox::release_0_9_0` is a blob sealed, with its key, by crypto-profile 0.9.0 (`crypto-profile-awslc4`, tag `v0.9.0`, commit `6a1615a4708a2d6e79d0a1882e094251002a0f28`) on 2026-11-02, so that every later release is checked to open what 0.9.0 sealed.
 
+`vectors::sealbox::mlkem` is a regression golden for the ML-KEM-1024 sealed box (wire version 2): a decapsulation key and a blob produced by crypto-profile (`crypto-profile-awslc4`) on the working tree of the commit that adds it (task base `242a2d7`), on 2026-12-21. It was not produced by an independent implementation. Before it was recorded it was independently verified with OpenSSL 3.5.9 (ML-KEM-1024 decapsulation of the expanded-key PKCS#8) and the Go 1.27 standard library (HKDF-SHA384, AES-256-GCM):
+
+- Tools: `OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)` and `go version go1.27.4 linux/amd64`.
+- The 3168-byte `dk` was wrapped as an RFC 5958 `PrivateKeyInfo` (3196 bytes, `dk.der`) with algorithm OID 2.16.840.1.101.3.4.4.3 (id-alg-ml-kem-1024) and the `expandedKey` choice of the LAMPS ML-KEM private-key format, an OCTET STRING of the expanded key inside the `privateKey` OCTET STRING. The bytes, with `DK` the 3168 bytes of `dk`:
+
+  ```text
+  30 82 0c 78                          SEQUENCE, 3192 bytes
+     02 01 00                          version 0
+     30 0b 06 09 60 86 48 01 65 03 04 04 03    AlgorithmIdentifier, OID 2.16.840.1.101.3.4.4.3
+     04 82 0c 64                       privateKey OCTET STRING, 3172 bytes
+        04 82 0c 60 DK                 expandedKey OCTET STRING, 3168 bytes
+  ```
+
+  The script that wrote it (`python3 -I mkder.py <dir>`, with `dk.hex` and `blob.hex` in `<dir>`; it also writes `kem_ct.bin`, `blob[1..1569]`):
+
+  ```python
+  import binascii, sys
+  d = sys.argv[1] + '/'
+  dk = binascii.unhexlify(open(d + 'dk.hex').read())
+  blob = binascii.unhexlify(open(d + 'blob.hex').read())
+  def tlv(t, v):
+      n = len(v)
+      l = bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82, n >> 8, n & 255])
+      return bytes([t]) + l + v
+  oid = bytes.fromhex('0609608648016503040403')
+  pki = tlv(0x30, bytes.fromhex('020100') + tlv(0x30, oid) + tlv(0x04, tlv(0x04, dk)))
+  open(d + 'dk.der', 'wb').write(pki)
+  open(d + 'kem_ct.bin', 'wb').write(blob[1:1569])
+  ```
+
+  `openssl asn1parse -inform DER -in dk.der -i` shows the outer structure, with the inner OCTET STRING as a hex dump (3172 bytes at offset 20); `openssl asn1parse -inform DER -in dk.der -strparse 20` parses it and shows the 3168-byte `expandedKey` OCTET STRING. `openssl pkey -in dk.der -inform DER -text -noout` accepted the key. The encapsulation key from `openssl pkey -in dk.der -inform DER -pubout` equals `dk[1536..3104]` (FIPS 203 Algorithm 16) and the key's `encapsulation_key()`.
+- `openssl pkeyutl -decap -inkey dk.der -keyform DER -in kem_ct.bin -secret k.bin`, where `kem_ct.bin` is `blob[1..1569]`, gave the shared key K (`k.bin`, 32 bytes).
+- The Go program is a module with `go 1.27.4` in its `go.mod`, run as `go run . <dir>`, where `<dir>` holds `k.bin` and the hex files `blob.hex`, `ek.hex` and `dk.hex`. It uses only `crypto/hkdf`, `crypto/sha512`, `crypto/aes` and `crypto/cipher`, and exits non-zero unless the plaintext matches. Its essential steps, with `domain` = `DOMAIN`, `aad` = `AAD`, `kemCT` = `blob[1:1569]`, `nonce` = `blob[1569:1581]` and `sealed` = `blob[1581:]`:
+
+  ```go
+  info := append(append(append(append([]byte{}, domain...), " ml-kem-1024 hkdf-sha384 aes-256-gcm"...), kemCT...), ek...)
+  okm, _ := hkdf.Key(sha512.New384, k, domain, string(info), 32)
+  block, _ := aes.NewCipher(okm)
+  gcm, _ := cipher.NewGCM(block)
+  pt, err := gcm.Open(nil, nonce, sealed, aad)
+  ```
+
+  It recovered `PLAINTEXT` exactly, and checked `ek == dk[1536:3104]`.
+
 ## Reference policies
 
 The two reference policies the conformance macro builds are named for their shape. Their origins:

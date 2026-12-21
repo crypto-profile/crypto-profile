@@ -204,6 +204,11 @@ pub enum CryptoError {
     SealPrivateKey,
     /// A sealed blob does not open under this key, domain and AAD.
     SealOpen,
+    /// The ML-KEM sealed box's recipient key is not an ML-KEM-1024 key.
+    SealKemAlgorithm {
+        /// The recipient key's KEM algorithm.
+        algorithm: KemAlgorithm,
+    },
     /// A cryptographic primitive failed.
     Primitive,
     /// A profile, narrowed by its options, names nothing in a family.
@@ -403,6 +408,12 @@ impl fmt::Display for CryptoError {
             }
             CryptoError::SealOpen => {
                 f.write_str("the sealed blob does not open under this key, domain and AAD")
+            }
+            CryptoError::SealKemAlgorithm { algorithm } => {
+                write!(
+                    f,
+                    "the sealed-box recipient key is {algorithm}, not ml-kem-1024"
+                )
             }
             CryptoError::Primitive => f.write_str("a cryptographic primitive failed"),
             CryptoError::EmptyProfile {
@@ -777,7 +788,7 @@ mod tests {
 
     #[test]
     fn every_other_display_text_is_pinned() {
-        let table: [(CryptoError, &str); 17] = [
+        let table: [(CryptoError, &str); 18] = [
             (
                 CryptoError::PolicyDrift,
                 "the provider does not carry exactly the policy's algorithms",
@@ -823,6 +834,12 @@ mod tests {
             (
                 CryptoError::SealOpen,
                 "the sealed blob does not open under this key, domain and AAD",
+            ),
+            (
+                CryptoError::SealKemAlgorithm {
+                    algorithm: KemAlgorithm::MlKem768,
+                },
+                "the sealed-box recipient key is ml-kem-768, not ml-kem-1024",
             ),
             (CryptoError::Primitive, "a cryptographic primitive failed"),
         ];
