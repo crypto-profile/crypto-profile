@@ -159,19 +159,24 @@ The known answers in `conformance/mod.rs` (`vectors::sealbox`) are Maknae's seal
         04 82 0c 60 DK                 expandedKey OCTET STRING, 3168 bytes
   ```
 
-  The same bytes, from `dk.hex` (the hex of `dk`) as `python3 -I mkder.py <dir>`:
+  The script that wrote it (`python3 -I mkder.py <dir>`, with `dk.hex` and `blob.hex` in `<dir>`; it also writes `kem_ct.bin`, `blob[1..1569]`):
 
   ```python
+  import binascii, sys
+  d = sys.argv[1] + '/'
+  dk = binascii.unhexlify(open(d + 'dk.hex').read())
+  blob = binascii.unhexlify(open(d + 'blob.hex').read())
   def tlv(t, v):
       n = len(v)
       l = bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82, n >> 8, n & 255])
       return bytes([t]) + l + v
   oid = bytes.fromhex('0609608648016503040403')
-  dk = bytes.fromhex(open(d + 'dk.hex').read())
-  open(d + 'dk.der', 'wb').write(tlv(0x30, bytes.fromhex('020100') + tlv(0x30, oid) + tlv(0x04, tlv(0x04, dk))))
+  pki = tlv(0x30, bytes.fromhex('020100') + tlv(0x30, oid) + tlv(0x04, tlv(0x04, dk)))
+  open(d + 'dk.der', 'wb').write(pki)
+  open(d + 'kem_ct.bin', 'wb').write(blob[1:1569])
   ```
 
-  `openssl asn1parse -inform DER -in dk.der -i` shows that structure, and `openssl pkey -in dk.der -inform DER -text -noout` accepted the key. The encapsulation key from `openssl pkey -in dk.der -inform DER -pubout` equals `dk[1536..3104]` (FIPS 203 Algorithm 16) and the key's `encapsulation_key()`.
+  `openssl asn1parse -inform DER -in dk.der -i` shows the outer structure, with the inner OCTET STRING as a hex dump (3172 bytes at offset 20); `openssl asn1parse -inform DER -in dk.der -strparse 20` parses it and shows the 3168-byte `expandedKey` OCTET STRING. `openssl pkey -in dk.der -inform DER -text -noout` accepted the key. The encapsulation key from `openssl pkey -in dk.der -inform DER -pubout` equals `dk[1536..3104]` (FIPS 203 Algorithm 16) and the key's `encapsulation_key()`.
 - `openssl pkeyutl -decap -inkey dk.der -keyform DER -in kem_ct.bin -secret k.bin`, where `kem_ct.bin` is `blob[1..1569]`, gave the shared key K (`k.bin`, 32 bytes).
 - The Go program is a module with `go 1.27.4` in its `go.mod`, run as `go run . <dir>`, where `<dir>` holds `k.bin` and the hex files `blob.hex`, `ek.hex` and `dk.hex`. It uses only `crypto/hkdf`, `crypto/sha512`, `crypto/aes` and `crypto/cipher`, and exits non-zero unless the plaintext matches. Its essential steps, with `domain` = `DOMAIN`, `aad` = `AAD`, `kemCT` = `blob[1:1569]`, `nonce` = `blob[1569:1581]` and `sealed` = `blob[1581:]`:
 

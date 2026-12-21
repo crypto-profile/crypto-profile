@@ -208,7 +208,9 @@ pub mod mlkem {
     /// (`CryptoError::SealKemAlgorithm`); an empty `domain` (`CryptoError::SealDomainEmpty`); an
     /// empty `plaintext` (`CryptoError::SealPlaintext`); then whatever
     /// [`EncapsulationKey::encapsulate`] refuses, a key made under another profile or options
-    /// first.
+    /// (`CryptoError::KemBindingMismatch`) first; a module failure of the key derivation
+    /// (`CryptoError::Primitive`); then the AEAD's refusals: a plaintext over AES-256-GCM's limit
+    /// (`CryptoError::AeadPlaintextLength`), then `AeadLimit`, `AeadSeal` or `Random`.
     pub fn seal(
         a: &Admitted,
         recipient: &EncapsulationKey,
@@ -241,9 +243,9 @@ pub mod mlkem {
     /// Refuses outside FIPS mode, then a profile that does not admit ML-KEM-1024, HKDF-SHA384 and
     /// AES-256-GCM, then a `recipient` of another parameter set
     /// (`CryptoError::SealKemAlgorithm`), then an empty `domain` (`CryptoError::SealDomainEmpty`),
-    /// before reading the blob. Then the blob: empty or shorter than 1598 bytes is
-    /// `CryptoError::SealBlob`, a first byte other than 2 is `CryptoError::SealVersion`. Only
-    /// then does decapsulation run, and it refuses a key made under another profile or options
+    /// before reading the blob. Then the blob: an empty blob is `CryptoError::SealBlob`, a first
+    /// byte other than 2 is `CryptoError::SealVersion`, and a blob shorter than 1598 bytes is
+    /// `CryptoError::SealBlob`. Only then does decapsulation run, and it refuses a key made under another profile or options
     /// (`CryptoError::KemBindingMismatch`). Any tampering the framing does not catch, a tampered
     /// KEM ciphertext included, is `CryptoError::SealOpen`.
     pub fn open(
@@ -379,6 +381,13 @@ pub mod mlkem {
             let refused = not_in_profile(Profile::Fips1403, Algorithm::Aead(aes));
             assert_eq!(seal(&no_aead, ek, b"", b"", b"").err(), Some(refused));
             assert_eq!(open(&no_aead, &dk, b"", b"", b"").err(), Some(refused));
+
+            let neither = fips()
+                .without(Algorithm::Kdf(KDF))
+                .without(Algorithm::Aead(aes));
+            let refused = not_in_profile(Profile::Fips1403, Algorithm::Kdf(KDF));
+            assert_eq!(seal(&neither, ek, b"", b"", b"").err(), Some(refused));
+            assert_eq!(open(&neither, &dk, b"", b"", b"").err(), Some(refused));
 
             let unrestricted = under(Profile::Unrestricted);
             let dk768 = DecapsulationKey::generate(&unrestricted, KemAlgorithm::MlKem768).unwrap();
@@ -562,7 +571,7 @@ pub mod mlkem {
         }
 
         #[test]
-        fn a_non_canonical_ek_cannot_be_sealed_to() {
+        fn a_non_canonical_ek_is_refused_before_any_seal() {
             let mut ek = key(&fips()).encapsulation_key().as_bytes().to_vec();
             ek[0] = 0x01;
             ek[1] = (ek[1] & 0xF0) | 0x0D;

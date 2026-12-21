@@ -540,7 +540,8 @@ ML-KEM (FIPS 203) under a profile. The shared secret K never leaves the crate: i
 use crypto_profile_awslc4::{Family, KdfAlgorithm, KemAlgorithm, Options, Profile, admit, assert_admitted_approved, kdf, kem};
 
 let admitted = admit(Profile::Cnsa2, Options::default());
-// Passes on 4.x. On 3.x KemDerive is Unverified, so this refuses there; where approval is
+// Passes on 4.x for cnsa2, fips1403 and preferred; unrestricted is refused (KdfInfoMayBeEmpty).
+// On 3.x KemDerive is Unverified, so this refuses there; where approval is
 // required, stop; otherwise log and go on (profiles.md §16).
 assert_admitted_approved(&admitted, &[Family::Kem, Family::KemDerive, Family::Kdf])?;
 
@@ -574,7 +575,7 @@ let same_key = again.decapsulate(&admitted, &ciphertext)?.derive(&admitted, &spe
 - **`derive`.** `kdf::Spec::Hkdf` or `Spec::OneStep`; `Spec::Dhkem` is refused. Every `kdf` refusal applies: the KDF must be admitted, `info` must be non-empty except under `unrestricted`, and the output length must be in range. Bind the context into `info`: the domain, the ciphertext and the encapsulation key.
 - **`into_aead_key`.** For a profile that admits the direct exit and the AEAD. AES-256-GCM and ChaCha20-Poly1305 take K whole, AES-128-GCM its first 16 bytes. `cnsa2` refuses it.
 - **No byte accessor.** `SharedKey` has none, and its `Debug` prints the algorithm only. The test hook `test_support::kem_shared_secret` returns K for the conformance suite and exists only in test builds and under the `test-support` feature: enabling `test-support` outside test builds exposes it, so a production dependency graph must not enable it.
-- **Asserting approval.** Name the exits you use. `&[Family::Kem]` passes every profile on all four builds. `&[Family::Kem, Family::KemDerive, Family::Kdf]` passes on 4.x and refuses on 3.x for `KemDerive`. A caller of `into_aead_key` names `Family::KemDirect` and `Family::Aead`. `Family::KemDirect` is refused on every build wherever the profile admits a direct parameter set.
+- **Asserting approval.** Name the exits you use. `&[Family::Kem]` passes every profile on all four builds. `&[Family::Kem, Family::KemDerive, Family::Kdf]` passes on 4.x for `cnsa2`, `fips1403` and `preferred`, refuses on 3.x for `KemDerive`, and refuses `unrestricted` on both with `CryptoError::KdfInfoMayBeEmpty`. A caller of `into_aead_key` names `Family::KemDirect` and `Family::Aead`. `Family::KemDirect` is refused on every build wherever the profile admits a direct parameter set.
 - **What the protocol must do.** The crate does not give assurance that a peer's static encapsulation key's owner holds its decapsulation key (RM3, [`profiles.md`](profiles.md) §4, item 37), confirm the key (SP 800-227 §4.4) or check proof of possession (§4.5). It offers no hybrid, and no KBKDF.
 
 ### The ML-KEM sealed box
@@ -586,13 +587,13 @@ use crypto_profile_awslc4::{KemAlgorithm, Options, Profile, admit, kem, sealbox}
 
 let admitted = admit(Profile::Cnsa2, Options::default());
 let recipient = kem::DecapsulationKey::generate(&admitted, KemAlgorithm::MlKem1024)?;
-let blob = sealbox::mlkem::seal(&admitted, &recipient.encapsulation_key(), b"example-app v1", b"header", b"secret")?;
+let blob = sealbox::mlkem::seal(&admitted, recipient.encapsulation_key(), b"example-app v1", b"header", b"secret")?;
 let plaintext = sealbox::mlkem::open(&admitted, &recipient, b"example-app v1", b"header", blob.as_bytes())?;
 ```
 
 - **Wire.** `[0x02] ‖ KEM ciphertext (1568) ‖ nonce (12) ‖ ciphertext (at least 1) ‖ tag (16)`: a 1581-byte header and at least 1598 bytes. A fresh random nonce per seal.
 - **Key schedule.** HKDF-SHA384 with the `domain` as salt, and as `info` the domain, the suite label `" ml-kem-1024 hkdf-sha384 aes-256-gcm"`, the KEM ciphertext and the recipient's encapsulation key; the output is the 32-byte AES-256-GCM key. `aad` is authenticated, and may be empty.
 - **Admission.** The profile must admit ML-KEM-1024, HKDF-SHA384 and AES-256-GCM: `cnsa2`, `fips1403`, `preferred` and `unrestricted` do; `cnsa1`, `bsi` and `fips1402` admit no ML-KEM and refuse the box with `CryptoError::NotInProfile` ([`profiles.md`](profiles.md) §12 and §16).
-- **Refusals.** In this order, for `seal` and `open`: outside FIPS mode (`CryptoError::NotFips`); the profile (`NotInProfile`, ML-KEM-1024 first, then HKDF-SHA384, then AES-256-GCM); a recipient key of another parameter set (`CryptoError::SealKemAlgorithm`); an empty `domain` (`SealDomainEmpty`); then `seal` refuses an empty plaintext (`SealPlaintext`) and `open` parses the blob (`SealBlob` for a blob that is empty or shorter than 1598 bytes, `SealVersion` for a first byte other than 2). The `kem` binding follows: a key made under another profile or options is refused with `CryptoError::KemBindingMismatch` by encapsulation or decapsulation, so after the box's own checks, and on `open` after parsing. Any other failure of `open`, a tampered KEM ciphertext included (decapsulation yields the implicit-rejection secret, so the tag fails), is `CryptoError::SealOpen`.
-- **Approval.** Name `&[Family::Kem, Family::KemDerive, Family::Kdf, Family::Aead]` to `assert_admitted_approved`: `Approved` on 4.x, refused on 3.x for `KemDerive`'s `Unverified` cells.
+- **Refusals.** In this order, for `seal` and `open`: outside FIPS mode (`CryptoError::NotFips`); the profile (`NotInProfile`, ML-KEM-1024 first, then HKDF-SHA384, then AES-256-GCM); a recipient key of another parameter set (`CryptoError::SealKemAlgorithm`); an empty `domain` (`SealDomainEmpty`); then `seal` refuses an empty plaintext (`SealPlaintext`) and `open` parses the blob (`SealBlob` for an empty blob, then `SealVersion` for a first byte other than 2, then `SealBlob` for a blob shorter than 1598 bytes). The `kem` binding follows: a key made under another profile or options is refused with `CryptoError::KemBindingMismatch` by encapsulation or decapsulation, so after the box's own checks, and on `open` after parsing. Any other failure of `open`, a tampered KEM ciphertext included (decapsulation yields the implicit-rejection secret, so the tag fails), is `CryptoError::SealOpen`.
+- **Approval.** Name `&[Family::Kem, Family::KemDerive, Family::Kdf, Family::Aead]` to `assert_admitted_approved`. On 4.x it passes for `cnsa2`, `fips1403` and `preferred`; on 3.x it is refused for `KemDerive`'s `Unverified` cells. `unrestricted` is refused on both, with `CryptoError::KdfInfoMayBeEmpty` once `Family::Kdf` is named (and `Family::Aead` alone is refused for its `NotApproved` ChaCha20-Poly1305).
 - **RM3.** The box does not give assurance that the owner of the recipient key holds its decapsulation key, and does not authenticate the sender (RM3, [`profiles.md`](profiles.md) §4, item 37). That is the integrator's.

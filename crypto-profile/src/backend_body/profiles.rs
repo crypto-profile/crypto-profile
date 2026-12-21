@@ -1771,6 +1771,30 @@ mod admitted_tests {
     }
 
     #[test]
+    fn the_mlkem_sealed_box_families_against_the_real_cells() {
+        let families = [Family::Kem, Family::KemDerive, Family::Kdf, Family::Aead];
+        for p in [Profile::Cnsa2, Profile::Fips1403, Profile::Preferred] {
+            let a = admit(p, Options::default());
+            let want = if crate::MODULE.line == crate::ModuleLine::AwsLcFips3 {
+                Err(CryptoError::NotApproved {
+                    algorithm: Algorithm::KemDerive(KemAlgorithm::MlKem1024),
+                    approval: Approval::Unverified,
+                })
+            } else {
+                Ok(())
+            };
+            assert_eq!(assert_admitted_approved(&a, &families), want, "{p}");
+        }
+        let a = admit(Profile::Unrestricted, Options::default());
+        assert_eq!(
+            assert_admitted_approved(&a, &families),
+            Err(CryptoError::KdfInfoMayBeEmpty {
+                profile: Profile::Unrestricted
+            })
+        );
+    }
+
+    #[test]
     fn admit_kem_refuses_outside_the_profile() {
         let a = admit(Profile::Cnsa2, Options::default());
         assert_eq!(a.admit_kem(KemAlgorithm::MlKem1024), Ok(()));
