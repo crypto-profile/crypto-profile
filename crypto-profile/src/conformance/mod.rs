@@ -958,9 +958,9 @@ pub mod vectors {
         }
 
         /// The ML-KEM-1024 sealed-box (wire version 2) known-answer vector: a regression golden
-        /// produced by crypto-profile and independently verified with OpenSSL and the Go standard
-        /// library, as `release_0_9_0` is a golden of crypto-profile's own; not produced by an
-        /// independent implementation.
+        /// produced by crypto-profile, not by an independent implementation, and checked before it
+        /// was recorded with OpenSSL and the Go standard library. `release_0_9_0` is a golden of
+        /// the same kind, without that check.
         pub mod mlkem {
             /// The domain.
             pub const DOMAIN: &[u8] = b"maknae-seal-v2";

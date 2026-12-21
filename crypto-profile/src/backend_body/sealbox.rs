@@ -241,8 +241,11 @@ pub mod mlkem {
     /// Refuses outside FIPS mode, then a profile that does not admit ML-KEM-1024, HKDF-SHA384 and
     /// AES-256-GCM, then a `recipient` of another parameter set
     /// (`CryptoError::SealKemAlgorithm`), then an empty `domain` (`CryptoError::SealDomainEmpty`),
-    /// before reading the blob. Any tampering the framing does not catch, a tampered KEM
-    /// ciphertext included, is `CryptoError::SealOpen`.
+    /// before reading the blob. Then the blob: empty or shorter than 1598 bytes is
+    /// `CryptoError::SealBlob`, a first byte other than 2 is `CryptoError::SealVersion`. Only
+    /// then does decapsulation run, and it refuses a key made under another profile or options
+    /// (`CryptoError::KemBindingMismatch`). Any tampering the framing does not catch, a tampered
+    /// KEM ciphertext included, is `CryptoError::SealOpen`.
     pub fn open(
         a: &Admitted,
         recipient: &DecapsulationKey,
