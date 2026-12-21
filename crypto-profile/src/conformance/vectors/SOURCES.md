@@ -146,6 +146,13 @@ The SHA-3 examples carry no `"abc"` message, and the SHA-256 ones no empty messa
 
 The known answers in `conformance/mod.rs` (`vectors::sealbox`) are Maknae's sealed-box v1 vectors, produced by an independent implementation. `vectors::sealbox::release_0_9_0` is a blob sealed, with its key, by crypto-profile 0.9.0 (`crypto-profile-awslc4`, tag `v0.9.0`, commit `6a1615a4708a2d6e79d0a1882e094251002a0f28`) on 2026-11-02, so that every later release is checked to open what 0.9.0 sealed.
 
+`vectors::sealbox::mlkem` is a regression golden for the ML-KEM-1024 sealed box (wire version 2): a decapsulation key and a blob produced by crypto-profile (`crypto-profile-awslc4`) on the working tree of the commit that adds it (task base `242a2d7`), on 2026-12-21. It was not produced by an independent implementation. Before it was recorded it was independently verified with OpenSSL 3.5.9 (ML-KEM-1024 decapsulation of the expanded-key PKCS#8) and the Go 1.27 standard library (HKDF-SHA384, AES-256-GCM):
+
+- Tools: `OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)` and `go version go1.27.4 linux/amd64`.
+- The 3168-byte `dk` was wrapped as an RFC 5958 `PrivateKeyInfo` with algorithm OID 2.16.840.1.101.3.4.4.3 (id-alg-ml-kem-1024) and the `expandedKey` choice of the LAMPS ML-KEM private-key format; `openssl pkey -in dk.der -inform DER -text -noout` accepted it, and the encapsulation key from `openssl pkey -in dk.der -inform DER -pubout` equals `dk[1536..3104]` (FIPS 203 Algorithm 16) and the key's `encapsulation_key()`.
+- `openssl pkeyutl -decap -inkey dk.der -keyform DER -in kem_ct.bin -secret k.bin`, where `kem_ct.bin` is `blob[1..1569]`, gave the shared key K.
+- A Go program using only `crypto/hkdf`, `crypto/sha512`, `crypto/aes` and `crypto/cipher` derived `hkdf.Key(sha512.New384, K, DOMAIN, DOMAIN ‖ " ml-kem-1024 hkdf-sha384 aes-256-gcm" ‖ blob[1..1569] ‖ ek, 32)` and opened `blob[1581..]` with AES-256-GCM under nonce `blob[1569..1581]` and `AAD`, recovering `PLAINTEXT` exactly.
+
 ## Reference policies
 
 The two reference policies the conformance macro builds are named for their shape. Their origins:
