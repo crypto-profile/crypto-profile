@@ -210,6 +210,7 @@ fn modules(dir: &Path, body: bool) -> (String, bool) {
                     "hmac",
                     "kdf",
                     "kem",
+                    "key_transport",
                     "ecdh",
                     "test_support",
                 ]

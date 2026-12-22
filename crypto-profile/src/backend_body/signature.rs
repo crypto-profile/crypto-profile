@@ -513,7 +513,7 @@ fn checked_public_key(a: S, k: Kind, public_key: &[u8]) -> Result<(), CryptoErro
     }
 }
 
-fn rsa_public_key_is(public_key: &[u8], bits: u32) -> bool {
+pub(crate) fn rsa_public_key_is(public_key: &[u8], bits: u32) -> bool {
     sig::RsaParameters::public_modulus_len(public_key) == Ok(bits)
         && sig::RsaSubjectPublicKey::from_der(public_key)
             .is_ok_and(|k| k.exponent().big_endian_without_leading_zero() == RSA_EXPONENT)

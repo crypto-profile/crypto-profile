@@ -2026,10 +2026,46 @@ macro_rules! conformance_tests {
                         assert!(cap.available, "{a:?}");
                         let unrestricted = admit(Profile::Unrestricted, Options::default());
                         assert_eq!(unrestricted.admit_key_transport(k), Ok(()), "{a:?}");
+                        let (sk, pk) = oaep_keys(&unrestricted, k);
+                        let ct = key_transport::encrypt(&unrestricted, &pk, b"capability")
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        let pt = key_transport::decrypt(&unrestricted, &sk, &ct)
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        assert_eq!(&**pt, b"capability", "{a:?}");
                     }
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
             }
+        }
+
+        fn oaep_keys(
+            unrestricted: &Admitted,
+            k: KeyTransportAlgorithm,
+        ) -> (key_transport::PrivateKey, key_transport::PublicKey) {
+            static KEYS: std::sync::OnceLock<Vec<(usize, Vec<u8>, Vec<u8>)>> =
+                std::sync::OnceLock::new();
+            let keys = KEYS.get_or_init(|| {
+                [
+                    (2048, SignatureAlgorithm::Rsa2048Sha384),
+                    (3072, SignatureAlgorithm::Rsa3072Sha384),
+                    (4096, SignatureAlgorithm::Rsa4096Sha384),
+                ]
+                .into_iter()
+                .map(|(bits, s)| {
+                    let pair = signature::KeyPair::generate(unrestricted, s).unwrap();
+                    (
+                        bits,
+                        pair.to_pkcs8_der().unwrap().to_vec(),
+                        pair.public_key().to_vec(),
+                    )
+                })
+                .collect()
+            });
+            let (_, pkcs8, raw) = keys.iter().find(|(b, ..)| *b == k.modulus_bits()).unwrap();
+            (
+                key_transport::PrivateKey::from_pkcs8_der(unrestricted, k, pkcs8).unwrap(),
+                key_transport::PublicKey::from_rsa_public_key(unrestricted, k, raw).unwrap(),
+            )
         }
 
         fn sign_and_verify(s: SignatureAlgorithm) -> Result<(), CryptoError> {
