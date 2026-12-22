@@ -64,13 +64,13 @@ The crate never claims:
 
 **The 4.x modules**, static and dynamic, are validated: certificates #5596 and #5595, 2026-11-19, AWS-LC FIPS 4.0.0. Each build's cells cite its own security policy and pages ([decision 0020](decisions/0020-4x-security-policies-and-handling.md)). Both test the same operational environments as 3.x on Amazon Linux 2023, adding c7a.metal (AMD EPYC Genoa): #5596 and #5595 security policies, Table 3 (p. 7 and p. 9).
 
-Per build, of the 72 cells:
+Per build, of the 84 cells:
 
 | | Approved | NotApproved | Unverified |
 |---|---|---|---|
-| 4.x, static and dynamic | 55 | 10 | 7 |
-| 3.x dynamic | 50 | 12 | 10 |
-| 3.x static | 48 | 14 | 10 |
+| 4.x, static and dynamic | 55 | 22 | 7 |
+| 3.x dynamic | 50 | 24 | 10 |
+| 3.x static | 48 | 26 | 10 |
 
 - 4.x has every 3.x dynamic verdict except `KemDerive`, which is `Unverified` on 3.x and `Approved` on 4.x, and ML-DSA-87, as a key and as a scheme, is available and `Approved`.
 - On 3.x static, Ed25519, as a key and as a scheme, is `NotApproved` ([decision 0015](decisions/0015-signatures.md)).
@@ -78,7 +78,8 @@ Per build, of the 72 cells:
   - TLS 1.2 ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md));
   - ChaCha20-Poly1305, in the three suites and outside TLS;
   - ECDH outside TLS;
-  - X25519, as a TLS group and in key agreement.
+  - X25519, as a TLS group and in key agreement;
+  - RSA-OAEP key transport, all twelve variants ([decision 0022](decisions/0022-rsa-oaep.md)).
 - `Unverified` on every module: TLS 1.3 and the three hybrid groups. The certificate alone does not settle them, and an integrator can assess the composition (decision 0020 §§3-4).
 - `Unverified` for ML-KEM's exits: `KemDirect` on every module, and `KemDerive` on 3.x, whose SSP table names no user of the shared secret. `KemDerive` is `Approved` on 4.x, whose table names HKDF and KDA OneStep ([decision 0021](decisions/0021-ml-kem.md)). `Kem` is `Approved` on every module.
 
@@ -320,6 +321,8 @@ The conformance suite (`crypto-profile/src/conformance/`, run by every backend) 
 | ML-KEM decapsulation, ML-KEM-512, -768, -1024 | NIST ACVP sample (ACVP-Server commit c719d09, `mlkem_acvp.json`), 10 decapsulation cases per parameter set, half of them modified ciphertexts whose implicit-rejection secret the module reproduces: each key imports through `DecapsulationKey::from_bytes`, and the test hook's K equals the vector's |
 | ML-KEM key checks, ML-KEM-512, -768, -1024 | The same ACVP sample: 10 `encapsulationKeyCheck` cases (FIPS 203 §7.2) and 10 `decapsulationKeyCheck` cases (§7.3) per parameter set, half of them failing, each accepted or refused by `EncapsulationKey::from_bytes` and `DecapsulationKey::from_bytes` as its `testPassed` says, with `KemEncapsulationKey` or `KemDecapsulationKey` |
 | ML-KEM decapsulation, semi-expanded keys | Wycheproof `mlkem_{512,768,1024}_semi_expanded_decaps_test.json` (commit cb2308f), 9 cases per parameter set vendored byte for byte: 3 valid (two of them malleable ciphertexts), 2 wrong ciphertext lengths, 2 wrong decapsulation key lengths, 2 invalid decapsulation keys |
+| RSA-OAEP decryption, 2048 bits with SHA-1, SHA-256, SHA-384 and SHA-512; 3072 and 4096 bits with SHA-256 and SHA-512 | Wycheproof `rsa_oaep_{2048,3072,4096}_sha*_mgf1sha*_test.json`, empty label only: 10 valid cases per file, 18 or 19 invalid ones, each decrypted or refused with `KeyTransportDecrypt` as its result says; labelled cases, mixed MGF1 hashes and other key sizes are skipped |
+| RSA-OAEP, 3072 and 4096 bits with SHA-384 and SHA-1 | Wycheproof `rsa_oaep_misc_test.json`: 36 valid cases in all, over the pairs it holds (the pairs the per-size files lack included), no invalid ones; 359 cases skipped |
 | Sealed box | a version-1 known-answer blob from an independent implementation, and a blob sealed by crypto-profile 0.9.0, each of which must open unchanged |
 | ML-KEM sealed box (version 2) | a blob sealed by crypto-profile, with its key, which must open unchanged: crate-produced, independently verified (OpenSSL 3.5.9 decapsulation and a Go standard-library HKDF-SHA384 and AES-256-GCM open, before it was recorded; `vectors/SOURCES.md`) |
 
@@ -330,6 +333,7 @@ Gaps, and what covers them instead:
 - **ML-DSA** has no 3.x known answers: every ML-DSA operation is refused as unavailable.
 - **RSA-PSS at 3072 bits** has no Wycheproof file with SHA-384 and a 48-byte salt; only the crate's own round trip covers `signature::verify` with `Rsa3072Sha384Pss`. The TLS handshakes sign RSA-PSS at 3072 bits through the provider with an `Rsa3072Sha384` key, and do not reach this variant.
 - **ML-KEM encapsulation** has no known answers, because `encapsulate` draws its own randomness and takes no `m` ([decision 0021](decisions/0021-ml-kem.md)). Round trips under every profile that admits a parameter set, and the decapsulation vectors, cover it. The Wycheproof seed-form key files are not used: the backend cannot import a seed. The ACVP encapsulation groups and Wycheproof's encapsulation files are not used either: they need a caller-chosen `m`.
+- **RSA-OAEP encryption** has no known answers, because OAEP draws its own seed. Round trips under every variant, the decryption vectors and the refusals cover it. Wycheproof has no 3072-bit or 4096-bit file with SHA-1 or SHA-384, which includes `cnsa1`'s cells; for those pairs, the miscellaneous file's valid cases and the crate's round trips stand in, and no invalid-padding case is checked.
 - **AEAD sealing** has no known answers, because sealing never takes a caller's nonce: the module chooses it (`crypto-profile/src/backend_body/aead.rs`). Round trips, a check that 2^16 seals never repeat a nonce, and refusals cover sealing.
 
 ## 13. HMAC under a profile
@@ -347,8 +351,8 @@ key.verify(message, tag.as_ref())?;
 - **Admission.** `admit` gives the profile's MACs on the module, independently of `resolve`, and never refuses. `hmac::Key::new` refuses a MAC the profile does not admit with `CryptoError::NotInProfile`, then a key outside the profile's range with `CryptoError::MacKeyLength` ([`profiles.md`](profiles.md) §10). A MAC the module line lacks is refused with `CryptoError::Unavailable`. `cnsa2` refuses HMAC-SHA256.
 - **Comparing tags.** `Key::verify` compares in constant time, and refuses a tag of any other length with `CryptoError::MacVerify`, whatever the cause. It is the only constant-time comparison: comparing `Tag::as_ref()` bytes directly is not one, and `Tag` has no `==`.
 - **Full-length tags only.** The crate offers no truncation.
-- **The near-term option.** `Options::cnsa1_unclassified_nss` admits HMAC-SHA256, HKDF-SHA256, SHA-256 hashing and RSA-2048 signatures under `cnsa1` for systems that protect only UNCLASSIFIED NSS data or separate communities of interest, under CNSSP 15 (2016) Annex B ¶2b. Setting it is the caller's claim that the system qualifies.
-- **`Admitted` is read-only.** Unlike `Resolved`, its fields are private and `admit` is its only constructor, so a caller cannot add a MAC or KDF the profile does not admit. Read it through `profile()`, `options()`, `macs()`, `kdfs()`, `key_agreements()`, `aeads()`, `hashes()`, `signatures()` and `excluded()`.
+- **The near-term option.** `Options::cnsa1_unclassified_nss` admits HMAC-SHA256, HKDF-SHA256, SHA-256 hashing, RSA-2048 signatures and RSA-2048 OAEP key transport with SHA-384 under `cnsa1` for systems that protect only UNCLASSIFIED NSS data or separate communities of interest, under CNSSP 15 (2016) Annex B ¶2b. Setting it is the caller's claim that the system qualifies. The key-transport reading is a current maintainer ruling that may be revisited ([`profiles.md`](profiles.md) §17).
+- **`Admitted` is read-only.** Unlike `Resolved`, its fields are private and `admit` is its only constructor, so a caller cannot add a MAC or KDF the profile does not admit. Read it through `profile()`, `options()`, `macs()`, `kdfs()`, `key_agreements()`, `aeads()`, `hashes()`, `signatures()`, `kems()`, `kem_direct()`, `key_transports()` and `excluded()`.
 - **Asserting approval.** Name the families you use: `assert_admitted_approved(&admitted, &[Family::Mac])` walks the MAC cells only. Under `unrestricted` it passes the MACs wherever the module approves them; the empty-`info` refusal (§14) applies only when `Family::Kdf` is named. A TLS family is refused with `CryptoError::FamilyNotAdmitted`, because `assert_module_approves` checks TLS, and an empty list approves nothing.
 - **Panics.** `Key::new`, `sign` and `verify` panic only if the module's HMAC context fails, as aws-lc-rs's do.
 
@@ -597,3 +601,35 @@ let plaintext = sealbox::mlkem::open(&admitted, &recipient, b"example-app v1", b
 - **Refusals.** In this order, for `seal` and `open`: outside FIPS mode (`CryptoError::NotFips`); the profile (`NotInProfile`, ML-KEM-1024 first, then HKDF-SHA384, then AES-256-GCM); a recipient key of another parameter set (`CryptoError::SealKemAlgorithm`); an empty `domain` (`SealDomainEmpty`); then `seal` refuses an empty plaintext (`SealPlaintext`) and `open` parses the blob (`SealBlob` for an empty blob, then `SealVersion` for a first byte other than 2, then `SealBlob` for a blob shorter than 1598 bytes). The `kem` binding follows: a key made under another profile or options is refused with `CryptoError::KemBindingMismatch` by encapsulation or decapsulation, so after the box's own checks, and on `open` after parsing. Any other failure of `open`, a tampered KEM ciphertext included (decapsulation yields the implicit-rejection secret, so the tag fails), is `CryptoError::SealOpen`.
 - **Approval.** Name `&[Family::Kem, Family::KemDerive, Family::Kdf, Family::Aead]` to `assert_admitted_approved`. On 4.x it passes for `cnsa2`, `fips1403` and `preferred`; on 3.x it is refused for `KemDerive`'s `Unverified` cells. `unrestricted` is refused on both, with `CryptoError::KdfInfoMayBeEmpty` once `Family::Kdf` is named (and `Family::Aead` alone is refused for its `NotApproved` ChaCha20-Poly1305).
 - **RM3.** The box does not give assurance that the owner of the recipient key holds its decapsulation key, and does not authenticate the sender (RM3, [`profiles.md`](profiles.md) §4, item 37). That is the integrator's.
+
+## 21. Key transport
+
+RSA-OAEP (RFC 8017 §7.1; SP 800-56B Rev. 2, KTS-OAEP) under a profile ([decision 0022](decisions/0022-rsa-oaep.md)): a sender wraps a key to an RSA public key, and the holder of the private key unwraps it. Every capability cell is `NotApproved`, so the crate claims no approval.
+
+```rust
+use crypto_profile_awslc4::{KeyTransportAlgorithm, Options, Profile, admit, key_transport};
+
+let admitted = admit(Profile::Cnsa1, Options::default());
+let alg = KeyTransportAlgorithm::RsaOaep3072Sha384;
+
+// The recipient holds a PKCS#8 RSA-3072 private key, and publishes its SubjectPublicKeyInfo.
+let private = key_transport::PrivateKey::from_pkcs8_der(&admitted, alg, &pkcs8)?;
+let public = key_transport::PublicKey::from_spki_der(&admitted, alg, &spki)?;
+
+// The sender wraps a key it chose.
+let wrapped = key_transport::encrypt(&admitted, &public, &content_key)?;
+
+// The recipient unwraps it; the bytes are zeroized on drop.
+let unwrapped = key_transport::decrypt(&admitted, &private, &wrapped)?;
+```
+
+- **Variants.** `KeyTransportAlgorithm` has twelve: `RsaOaep{2048,3072,4096}Sha{1,256,384,512}`, config names `rsa-oaep-2048-sha1` to `rsa-oaep-4096-sha512`. The hash is both the OAEP hash and MGF1's; the label is empty. `modulus_bits()`, `hash()`, `ciphertext_len()` and `max_plaintext_len()` give a variant's sizes.
+- **Admission.** `admit` gives `key_transports()`, in preference order. `cnsa2` admits none, `cnsa1` 4096 and 3072 with SHA-384 (and 2048 with `Options::cnsa1_unclassified_nss`), `bsi` and `preferred` 4096 and 3072 with SHA-2, and `unrestricted`, `fips1403` and `fips1402` all twelve. Which text admits which: [`profiles.md`](profiles.md) §17.
+- **SHA-1 is for interoperability.** The four SHA-1 variants exist for peers such as OpenTDF's key-access service (`opentdf/platform`, `lib/ocrypto/asym_encryption.go:273`). SHA-1 is used only inside OAEP padding, is never offered as a hash (`digest`, `hmac` and `kdf` do not take it), and is `NotApproved`. `preferred`, `bsi`, `cnsa1` and `cnsa2` refuse it with `CryptoError::NotInProfile`. `fips1402` admits it on the reading, the crate's own, that SP 800-131A r2 Table 8 (p. 18) accepts SHA-1 where collision resistance is not needed ([`profiles.md`](profiles.md) §17).
+- **Keys.** `PublicKey::from_spki_der` takes one SubjectPublicKeyInfo with `rsaEncryption` and NULL parameters and nothing after it, so an `id-RSASSA-PSS` key is refused. `PublicKey::from_rsa_public_key` takes a raw `RSAPublicKey`, the form `signature::KeyPair::public_key` returns. `PrivateKey::from_pkcs8_der` takes the RSA PKCS#8 form of `signature::KeyPair::from_pkcs8_der`. A key is loaded for one variant: its modulus must be exactly the variant's size and its exponent 65537, or the load fails with `CryptoError::KeyTransportPublicKey` or `KeyTransportPrivateKey`. A 3072-bit key never loads as a 2048-bit variant. The crate generates no RSA key for key transport.
+- **Refusals.** In this order, for the constructors, `encrypt` and `decrypt`: the profile (`CryptoError::NotInProfile`, or `Unavailable`); then, at load, the key checks; then, in `encrypt`, a plaintext longer than `max_plaintext_len()` (`CryptoError::KeyTransportPlaintextLength`; the maximum itself encrypts, and an empty plaintext is accepted); then the module (`CryptoError::Primitive`). Every `decrypt` failure after admission, a wrong key, an altered ciphertext and a ciphertext of the wrong length included, is the single `CryptoError::KeyTransportDecrypt`. Do not tell a peer more than that decryption failed.
+- **Keys are not bound to a profile.** A key carries its variant, and each call admits it against the `Admitted` it is given, as `signature` does. Make the `Admitted` once and pass it to every call.
+- **Debug and secrets.** `Debug` on a key prints the variant only. `decrypt` returns `Zeroizing<Vec<u8>>`.
+- **One key, one use.** An RSA key for OAEP and one for signatures are both `rsaEncryption`, so the crate cannot keep a key to one of them; ISM-0477 (p. 10) and RFC 8017 §6 ask for separate pairs ([`profiles.md`](profiles.md) §4, item 36).
+- **Asserting approval.** `assert_admitted_approved(&admitted, &[Family::KeyTransport])` refuses every profile that admits a variant, with `CryptoError::NotApproved`, because every cell is `NotApproved`; it passes `cnsa2`, which admits none, and that is not a refusal.
+- **What the protocol must do.** Authenticate the sender, and obtain assurance that the recipient's public key is valid and owned (SP 800-56B Rev. 2 §9.2.1 item 6, p. 90). The crate does neither. It offers no PKCS#1 v1.5 key transport, no OAEP label, and no SHA-3 OAEP (#140).

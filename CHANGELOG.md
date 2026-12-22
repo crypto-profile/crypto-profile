@@ -22,6 +22,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `sealbox::mlkem::{seal, open}`, on both backends: an ML-KEM-1024 sealed box with HKDF-SHA384 and AES-256-GCM, wire version 2 (`docs/usage.md` §20), and `CryptoError::SealKemAlgorithm`, the refusal of a recipient key of another parameter set (#123).
 - The sealed box's version-2 framing in `crypto_profile::sealbox_wire`: `VERSION_MLKEM`, `KEM_CIPHERTEXT_LEN`, `HEADER_LEN_MLKEM`, `MIN_BLOB_LEN_MLKEM`, `BlobPartsMlKem`, `parse_blob_mlkem` and `sealed_len_mlkem`; and the conformance regression golden `conformance::vectors::sealbox::mlkem` (crate-produced and independently verified, `vectors/SOURCES.md`).
 - `tls::assert_key_shares(&cfg)`, which refuses a client configuration whose `kx_selector` does not have `tls::KEY_SHARES`'s address and size, with the new `CryptoError::KeyShareSelector`.
+- The `key_transport` module, on both backends, with `PublicKey`, `PrivateKey`, `encrypt` and `decrypt`: RSA-OAEP (RFC 8017 §7.1; SP 800-56B Rev. 2 KTS-OAEP) under a profile (#35, decision 0022). `PublicKey::from_spki_der` takes one SubjectPublicKeyInfo with `rsaEncryption` and refuses an `id-RSASSA-PSS` key, `PublicKey::from_rsa_public_key` a raw `RSAPublicKey`, and `PrivateKey::from_pkcs8_der` a PKCS#8 RSA key; each key is loaded for one variant, whose modulus it must match exactly, with exponent 65537. Keys are not bound to a profile: every constructor and operation admits the variant against the `Admitted` it is given. `decrypt` returns `Zeroizing<Vec<u8>>`, and every decryption failure is the one error `CryptoError::KeyTransportDecrypt`. The label is empty. Every variant is `NotApproved` on all four modules.
+- `KeyTransportAlgorithm`, with the twelve variants `RsaOaep{2048,3072,4096}Sha{1,256,384,512}` (MGF1 with the same hash), and `modulus_bits`, `hash`, `ciphertext_len` and `max_plaintext_len`. The SHA-1 variants exist for interoperability with OpenTDF's key-access service, are used only inside OAEP padding, and are admitted by `unrestricted`, `fips1403` and `fips1402` alone; `preferred`, `bsi`, `cnsa1` and `cnsa2` refuse them.
+- `Algorithm::KeyTransport`: the capability cell of each variant, `NotApproved` on every build. The cells total 84 (`docs/profiles.md` section 6).
+- `Family::KeyTransport`, for `assert_admitted_approved`, walked only when the caller names it.
+- `ProfileSpec::key_transports` and `AdmittedSelection::key_transports`.
+- `Admitted::key_transports` and `Admitted::admit_key_transport`.
+- `CryptoError::KeyTransportPublicKey`, `CryptoError::KeyTransportPrivateKey`, `CryptoError::KeyTransportPlaintextLength` and `CryptoError::KeyTransportDecrypt`.
+- RSA-OAEP under `cnsa1`: 4096 and 3072 bits with SHA-384, and 2048 bits with SHA-384 under `Options::cnsa1_unclassified_nss`, on CNSSP 15 (2016) Annex B ¶2b. The option's reading is the maintainer's current ruling and may be revisited; the option still widens no TLS list. `cnsa2` admits no key transport.
+- Wycheproof RSA-OAEP vectors (`rsa_oaep_*_test.json`) and the profile sweep for key transport in the conformance suite, with provenance in `vectors/SOURCES.md`.
 
 ### Changed
 
