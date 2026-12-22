@@ -159,8 +159,8 @@ impl FromStr for Profile {
 }
 
 /// Options applied on top of any profile. The default changes nothing; `cnsa1_unclassified_nss`
-/// widens `cnsa1`'s MACs, HKDFs, hashes, signatures and key transport, and the others narrow. Outside this crate,
-/// build it from `Options::default()` and set the fields you need.
+/// widens `cnsa1`'s MACs, HKDFs, hashes, signatures and key transport, and the others narrow.
+/// Outside this crate, build it from `Options::default()` and set the fields you need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub struct Options {
