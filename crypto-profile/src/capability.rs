@@ -186,6 +186,7 @@ struct Policy {
     one_step: &'static str,
     kem: &'static str,
     kem_derive: Approval,
+    rsa_oaep: &'static str,
     ecdh_in_tls: &'static [Handling],
     ems: &'static [Handling],
     tls12_records: &'static [Handling],
@@ -206,6 +207,7 @@ const P5314: Policy = Policy {
     one_step: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 10 (KDA OneStep SP800-56Cr2; the row names no hash); its first certificate, A6288, lists SHA2-256, SHA2-384 and SHA2-512 among the auxiliary functions",
     kem: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024); Table 9, pp. 14-15 (Key Generation with ML-KEM; Encapsulation/Decapsulation with ML-KEM, FIPS 203 Sections 7.2 and 7.3, IG D.S Scenario 1); Table 12 (Approved Services), pp. 24 and 26",
     kem_derive: Approval::Unverified,
+    rsa_oaep: "AWS-LC FIPS 3.1.0 Security Policy, cert #5314 (static), Table 8, p. 12: 'RSA encryption primitive with PKCS#1 v1.5 and OAEP padding' (Encryption) and 'RSA' (Key Encapsulation/Un-encapsulation, not compliant with SP 800-56BRev2), both Non-Approved Not Allowed; Table 13 (Non-Approved Services), pp. 29-30; §2.7, p. 20: the module does not establish SSPs using an approved KTS",
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -247,6 +249,7 @@ const P5298: Policy = Policy {
     one_step: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 10 (KDA OneStep SP800-56Cr2; the row names no hash); its first certificate, A6176, lists SHA2-256, SHA2-384 and SHA2-512 among the auxiliary functions",
     kem: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 5, p. 10 (ML-KEM KeyGen and EncapDecap: ML-KEM-512, ML-KEM-768, ML-KEM-1024); Table 9, pp. 14-15 (Key Generation with ML-KEM; Encapsulation/Decapsulation with ML-KEM, FIPS 203 Sections 7.2 and 7.3, IG D.S Scenario 1); Table 12 (Approved Services), pp. 25 and 27",
     kem_derive: Approval::Unverified,
+    rsa_oaep: "AWS-LC FIPS 3.1.0 Security Policy, cert #5298 (dynamic), Table 8, p. 12: 'RSA encryption primitive with PKCS#1 v1.5 and OAEP padding' (Encryption) and 'RSA' (Key Encapsulation/Un-encapsulation, not compliant with SP 800-56BRev2), both Non-Approved Not Allowed; Table 13 (Non-Approved Services), p. 31; §2.7, p. 20: the module does not establish SSPs using an approved KTS",
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -290,6 +293,7 @@ const P5596: Policy = Policy {
     kem_derive: Approval::Approved {
         source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 19 (SSP Table 1), p. 49: the ML-KEM Shared Secret Key is used by HKDF Key Derivation and Key Derivation with KDA OneStep",
     },
+    rsa_oaep: "AWS-LC FIPS 4.0.0 Security Policy, cert #5596 (static), Table 8, p. 13; Table 15 (Non-Approved Services), p. 39; §2.7, p. 22",
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -336,6 +340,7 @@ const P5595: Policy = Policy {
     kem_derive: Approval::Approved {
         source: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 19 (SSP Table 1), p. 59: the ML-KEM Shared Secret Key is used by HKDF Key Derivation and Key Derivation with KDA OneStep",
     },
+    rsa_oaep: "AWS-LC FIPS 4.0.0 Security Policy, cert #5595 (dynamic), Table 8, pp. 17-18; Non-Approved Services, p. 48; §2.7, p. 30",
     ecdh_in_tls: &[
         Handling {
             condition: Condition::TlsApplication,
@@ -516,6 +521,7 @@ pub const fn capability(m: Module, a: Algorithm) -> Capability {
         Algorithm::Kem(_) => (true, Approval::Approved { source: p.kem }),
         Algorithm::KemDerive(_) => (true, p.kem_derive),
         Algorithm::KemDirect(_) => (true, Approval::Unverified),
+        Algorithm::KeyTransport(_) => (true, Approval::NotApproved { source: p.rsa_oaep }),
     };
     Capability {
         available,
@@ -565,7 +571,8 @@ pub const fn handling(m: Module, a: Algorithm) -> &'static [Handling] {
         | Algorithm::Kdf(_)
         | Algorithm::KeyAgreement(_)
         | Algorithm::KemDerive(_)
-        | Algorithm::KemDirect(_) => &[],
+        | Algorithm::KemDirect(_)
+        | Algorithm::KeyTransport(_) => &[],
     }
 }
 
@@ -993,10 +1000,10 @@ mod tests {
     #[test]
     fn kem_cell_totals() {
         for (m, want) in [
-            (M4S, (55, 10, 7)),
-            (M4D, (55, 10, 7)),
-            (M3D, (50, 12, 10)),
-            (M3S, (48, 14, 10)),
+            (M4S, (55, 22, 7)),
+            (M4D, (55, 22, 7)),
+            (M3D, (50, 24, 10)),
+            (M3S, (48, 26, 10)),
         ] {
             let mut got = (0, 0, 0);
             for a in Algorithm::all() {
@@ -1090,6 +1097,71 @@ mod tests {
     }
 
     #[test]
+    fn key_transport_sources_name_their_policy_pages() {
+        let table8_rows = [
+            "'RSA encryption primitive with PKCS#1 v1.5 and OAEP padding' (Encryption)",
+            "'RSA' (Key Encapsulation/Un-encapsulation, not compliant with SP 800-56BRev2)",
+            "both Non-Approved Not Allowed",
+        ];
+        for (m, parts) in [
+            (
+                M3S,
+                &[
+                    "Table 8, p. 12",
+                    "Table 13 (Non-Approved Services), pp. 29-30",
+                    "§2.7, p. 20: the module does not establish SSPs using an approved KTS",
+                ][..],
+            ),
+            (
+                M3D,
+                &[
+                    "Table 8, p. 12",
+                    "Table 13 (Non-Approved Services), p. 31",
+                    "§2.7, p. 20: the module does not establish SSPs using an approved KTS",
+                ][..],
+            ),
+            (
+                M4S,
+                &[
+                    "Table 8, p. 13",
+                    "Table 15 (Non-Approved Services), p. 39",
+                    "§2.7, p. 22",
+                ][..],
+            ),
+            (
+                M4D,
+                &[
+                    "Table 8, pp. 17-18",
+                    "Non-Approved Services, p. 48",
+                    "§2.7, p. 30",
+                ][..],
+            ),
+        ] {
+            let p = policy(m);
+            assert!(p.rsa_oaep.starts_with(cert(m)), "{m:?}");
+            for part in parts {
+                assert!(p.rsa_oaep.contains(part), "{m:?}: {part}");
+            }
+            if m.line == ModuleLine::AwsLcFips3 {
+                for part in table8_rows {
+                    assert!(p.rsa_oaep.contains(part), "{m:?}: {part}");
+                }
+            }
+            for &k in KeyTransportAlgorithm::ALL {
+                assert_eq!(
+                    capability(m, Algorithm::KeyTransport(k)),
+                    Capability {
+                        available: true,
+                        approval: Approval::NotApproved { source: p.rsa_oaep }
+                    },
+                    "{m:?} {k:?}"
+                );
+                assert!(handling(m, Algorithm::KeyTransport(k)).is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn unverified_is_never_approved() {
         assert!(!Approval::Unverified.is_approved());
         assert!(!Approval::AlgorithmTested { cavp: "A7855" }.is_approved());
@@ -1126,7 +1198,7 @@ mod tests {
             Approved as Y, FourXApprovedThreeXUnverified as V, FourXOnly as F, NotApproved as N,
             StaticThreeXNotApproved as E, Unverified as U,
         };
-        let expected: [(Algorithm, K); 72] = [
+        let expected: [(Algorithm, K); 84] = [
             (A::Signature(S::MlDsa87), F),
             (A::Signature(S::EcdsaP256Sha256), Y),
             (A::Signature(S::EcdsaP384Sha384), Y),
@@ -1199,6 +1271,18 @@ mod tests {
             (A::KemDirect(KemAlgorithm::MlKem512), U),
             (A::KemDirect(KemAlgorithm::MlKem768), U),
             (A::KemDirect(KemAlgorithm::MlKem1024), U),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep2048Sha1), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep2048Sha256), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep2048Sha384), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep2048Sha512), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep3072Sha1), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep3072Sha256), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep3072Sha384), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep3072Sha512), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep4096Sha1), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep4096Sha256), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep4096Sha384), N),
+            (A::KeyTransport(KeyTransportAlgorithm::RsaOaep4096Sha512), N),
         ];
         assert_eq!(expected.len(), Algorithm::all().len());
         assert!(

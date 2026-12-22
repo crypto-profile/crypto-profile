@@ -1999,6 +1999,7 @@ macro_rules! conformance_tests {
                         let opened = opener.open_in_place(&nonce, b"", &mut buf).unwrap();
                         assert_eq!(opened, b"capability", "{a:?}");
                     }
+                    Algorithm::KeyTransport(_) => assert!(cap.available, "{a:?}"),
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
             }
