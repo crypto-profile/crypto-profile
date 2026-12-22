@@ -845,7 +845,7 @@ impl fmt::Display for KemAlgorithm {
 /// SHA-1 variants exist for interoperability with deployed key-access services, such as OpenTDF's.
 /// SHA-1 is used only inside the OAEP padding and is never offered as a [`HashAlgorithm`]. Every
 /// RSA-OAEP cell, SHA-1 or not, is `NotApproved` on every module, and the profiles `preferred`,
-/// `bsi` and `cnsa1` refuse SHA-1.
+/// `bsi`, `cnsa1` and `cnsa2` refuse SHA-1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum KeyTransportAlgorithm {

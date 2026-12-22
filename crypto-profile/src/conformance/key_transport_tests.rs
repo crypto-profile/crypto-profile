@@ -119,7 +119,11 @@ macro_rules! __conformance_key_transport_tests {
                         let opened = key_transport::decrypt(&a, sk, ct);
                         if admitted.contains(k) {
                             assert_eq!(sealed.map(|c| c.len()), Ok(ct.len()), "{p} {o} {k:?}");
-                            assert_eq!(opened.map(|m| m.to_vec()), Ok(b"sweep".to_vec()));
+                            assert_eq!(
+                                opened.map(|m| m.to_vec()),
+                                Ok(b"sweep".to_vec()),
+                                "{p} {o} {k:?}"
+                            );
                         } else {
                             assert_eq!(sealed, refused, "{p} {o} {k:?}");
                             assert_eq!(opened.map(|m| m.to_vec()), refused, "{p} {o} {k:?}");

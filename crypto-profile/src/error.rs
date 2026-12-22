@@ -363,7 +363,7 @@ pub enum CryptoError {
         algorithm: KeyTransportAlgorithm,
     },
     /// An RSA private key that is not valid for the algorithm: not an RSA key, a modulus other
-    /// than the algorithm's size, or the module refuses it.
+    /// than the algorithm's size, an exponent other than 65537, or the module refuses it.
     KeyTransportPrivateKey {
         /// The key-transport algorithm.
         algorithm: KeyTransportAlgorithm,
@@ -375,8 +375,8 @@ pub enum CryptoError {
         /// The plaintext's length in bytes.
         bytes: usize,
     },
-    /// An RSA-OAEP ciphertext that did not decrypt. One error covers every cause, so a caller
-    /// cannot become a padding oracle.
+    /// An RSA-OAEP ciphertext that did not decrypt. One error covers every cause: the error
+    /// does not tell the causes apart.
     KeyTransportDecrypt,
     /// A family `assert_admitted_approved` does not check: a TLS family, which
     /// `assert_module_approves` checks, or one this backend does not walk.

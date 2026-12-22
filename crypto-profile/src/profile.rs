@@ -174,9 +174,9 @@ pub struct Options {
     /// community-of-interest separation only, and 2048-bit RSA signatures with SHA-384 (PSS and
     /// PKCS#1 v1.5) and 2048-bit RSA-OAEP with SHA-384, as ¶2b allows RSA "at the 2048 bit level".
     /// Ignored by every other profile, and by every family but message authentication, HKDF,
-    /// hashing, signatures and key transport outside TLS. It
-    /// admits no one-step KDF and no curve but P-384, for key agreement or ECDSA, and does not
-    /// widen `cnsa1`'s AEADs beyond AES-256-GCM or its TLS key algorithms. Off by default.
+    /// hashing, signatures and key transport outside TLS. It admits no one-step KDF and no curve
+    /// but P-384, for key agreement or ECDSA, and does not widen `cnsa1`'s AEADs beyond AES-256-GCM
+    /// or its TLS key algorithms. Off by default.
     pub cnsa1_unclassified_nss: bool,
 }
 
@@ -265,7 +265,7 @@ impl Profile {
 /// - KEMs: ML-KEM-1024, ML-KEM-768 and ML-KEM-512: every parameter set the backends implement.
 /// - KEM direct exit: the same: every parameter set the backends implement.
 /// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1:
-///   every variant the backends implement, SHA-1 last.
+///   every variant the backends implement, SHA-1 last at each modulus.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384 and SHA3-256: every hash the backends
 ///   implement.
 /// - Signatures: ML-DSA-87; ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256;
@@ -754,7 +754,8 @@ pub const BSI: ProfileSpec = ProfileSpec {
 /// - KEM direct exit: the same: SP 800-227 §4.1 step 5 and §4.3.
 /// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1.
 ///   SP 800-56B r2 §6.3 (p. 38), §9.2; SP 800-131A r2 Table 5 (p. 15), and Table 8 (p. 18), SHA-1
-///   "acceptable" for non-digital-signature use; IG D.G (p. 191). SHA-1 last.
+///   "acceptable" for non-digital-signature use; IG D.G (p. 191). SHA-1 last at each
+///   modulus, on the crate's reading of these texts (decision 0022).
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. CMVP SP 800-140C list
 ///   §6.2.4.1 (FIPS 180-4) and §6.2.4.2 (FIPS 202), through SP 800-140C r2 §6.2 (p. 2); SP
 ///   800-131A r2 Table 8 (pp. 18-19); IG C.C Resolution 1 (p. 138), SHA-3 "as the standalone
@@ -897,7 +898,8 @@ pub const FIPS1403: ProfileSpec = ProfileSpec {
 /// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1.
 ///   Annex D items 6-7 (p. 1), SP 800-56B Rev 2 and the 2009 edition; FIPS 140-2 IG D.9 (pp.
 ///   243-244); SP 800-131A r2 Table 5 (p. 15) and Table 8 (p. 18), SHA-1 "acceptable" for
-///   non-digital-signature use. SHA-1 last.
+///   non-digital-signature use. SHA-1 last at each modulus, on the crate's reading of these texts
+///   (decision 0022).
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. Annex A (p. 2), FIPS 180-4
 ///   and FIPS 202; FIPS 140-2 IG A.11 Resolution 1 (p. 216), SHA-3 "as the standalone functions".
 /// - Signatures: ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256; RSA 4096,
