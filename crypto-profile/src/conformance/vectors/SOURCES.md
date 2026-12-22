@@ -1,6 +1,6 @@
 # Conformance vector sources
 
-Every file in this directory is byte-for-byte as retrieved, except `ed25519_rfc8032.json` and `hkdf_rfc5869.json`, which transcribe RFC text, `kda_onestep_acvp.json` and `mlkem_acvp.json`, which transcribe NIST ACVP samples, and `nist_hash_examples.json`, which transcribes NIST example values. Retrieved 2026-10-28; the three `hmac_*` files 2026-10-31, the three `hkdf_sha*` files 2026-11-01, and the three `ecdh_*` files and `x25519_test.json` 2026-11-02, from the same commit; the three `SHA3_*` files and `nist_hash_examples.json` 2026-11-03; the three `rsa_pss_*` files 2026-11-04, from the same commit; the three `mlkem_*_semi_expanded_decaps_test.json` files and `mlkem_acvp.json` 2026-12-20 (the Wycheproof files from a later commit, listed in their own section).
+Every file in this directory is byte-for-byte as retrieved, except `ed25519_rfc8032.json` and `hkdf_rfc5869.json`, which transcribe RFC text, `kda_onestep_acvp.json` and `mlkem_acvp.json`, which transcribe NIST ACVP samples, and `nist_hash_examples.json`, which transcribes NIST example values. Retrieved 2026-10-28; the three `hmac_*` files 2026-10-31, the three `hkdf_sha*` files 2026-11-01, and the three `ecdh_*` files and `x25519_test.json` 2026-11-02, from the same commit; the three `SHA3_*` files and `nist_hash_examples.json` 2026-11-03; the three `rsa_pss_*` files 2026-11-04, from the same commit; the three `mlkem_*_semi_expanded_decaps_test.json` files and `mlkem_acvp.json` 2026-12-20 (the Wycheproof files from a later commit, listed in their own section); the nine `rsa_oaep_*` files 2026-12-22, from the same commit as the `rsa_pss_*` files.
 
 ## Wycheproof
 
@@ -33,8 +33,19 @@ Each file was fetched from `https://raw.githubusercontent.com/C2SP/wycheproof/d1
 | `rsa_pss_2048_sha384_mgf1_48_test.json` | `66d464778b0b2f683a1d1a20e94f77e9472b8cc393b45f423fa08a48e677063c` |
 | `rsa_pss_4096_sha384_mgf1_48_test.json` | `d632649a7630f7c267eda576714ca11cf0ff068d6622f576b8701f923c112577` |
 | `rsa_pss_misc_test.json` | `1fac515f67fea8ccbf44ea08fde2de00cd76169f774a54ce2994c9963c31e84f` |
+| `rsa_oaep_2048_sha1_mgf1sha1_test.json` | `2c7b3694cd9265eb88ddb586ca29aefcea02938bde772e19a71a4fa601fc71c5` |
+| `rsa_oaep_2048_sha256_mgf1sha256_test.json` | `83dce701e3d8640ac56e6d7bf37a5a8f9bd6a336e1e932a1e9bfe4ba9c5ea3a9` |
+| `rsa_oaep_2048_sha384_mgf1sha384_test.json` | `b789151c90035789b5760f3c3bc3cb2338604b482362a31b22a0fdedce73b21c` |
+| `rsa_oaep_2048_sha512_mgf1sha512_test.json` | `37aa37a21910b59fcca10c29ffc726ff2f437938455457314d30587c1ebeee86` |
+| `rsa_oaep_3072_sha256_mgf1sha256_test.json` | `c8122302f522bfd539650c71c4aa966bd1f89acb50c6f4c190030fdb9b2684a4` |
+| `rsa_oaep_3072_sha512_mgf1sha512_test.json` | `ddef1a4ad4be281f49a8be85ed11adbe69a03d667530cc7638739d5c7f519fc9` |
+| `rsa_oaep_4096_sha256_mgf1sha256_test.json` | `e0eb85bcd6d66a85941ee3d98e44f7d1ffb0cf870ba6550e1ed3bec4174c60a9` |
+| `rsa_oaep_4096_sha512_mgf1sha512_test.json` | `5b5a83d2071b8aeb4aa8463adb8150bb0422ee1c461e4ab33f7e3dd63c79c0d6` |
+| `rsa_oaep_misc_test.json` | `a989f2f0fb3151fe45ba93c629beb620fc949a0ba0ff1f694e451a6885449c79` |
 
 The commit has no RSA-PSS file for a 3072-bit key with SHA-384; the 2048-bit and 4096-bit ones are used, and `rsa_pss_misc_test.json`, one signature for each hash, MGF1 hash and salt length on a 2048-bit key, checks that only SHA-384 with MGF1 SHA-384 and a 48-byte salt verifies.
+
+The commit has no RSA-OAEP file for a 3072-bit or 4096-bit key with SHA-1 or SHA-384 (the same-hash files are 2048-bit for each of the four hashes, and 3072-bit and 4096-bit for SHA-256 and SHA-512). `rsa_oaep_misc_test.json` holds three valid vectors for each of those pairs and no invalid ones, and the conformance suite adds an encrypt-and-decrypt round trip for each. The tests run only the groups with a 2048, 3072 or 4096-bit key, SHA-1, SHA-256, SHA-384 or SHA-512 with the same MGF1 hash, and an empty label; the rest (labelled cases, mixed MGF1 hashes, SHA-224, other key sizes) are skipped and counted.
 
 The ECDH files are the raw-point (`ecpoint`) forms. The SubjectPublicKeyInfo forms (`ecdh_secp*_test.json`) are not used: `ecdh` refuses a public key in that form before the module sees it.
 
