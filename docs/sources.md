@@ -141,7 +141,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 | Document | Issuer | Edition | Link | Used by | SHA-256 |
 |---|---|---|---|---|---|
 | OpenSSL 3.5.9, source release | OpenSSL Project | 29 September 2026 | <https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz> (release page <https://github.com/openssl/openssl/releases/tag/openssl-3.5.9>) | SecP384r1MLKEM1024 interop test (`ci/openssl-interop.sh`) | `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a` |
-| OpenTDF platform, `lib/ocrypto/asym_encryption.go` (line 273, `rsa.EncryptOAEP(sha1.New(), …)`) | OpenTDF (`opentdf/platform`) | Read 2026-12-21; no fixed edition | <https://github.com/opentdf/platform/blob/main/lib/ocrypto/asym_encryption.go> | The reason the SHA-1 RSA-OAEP variants exist (`docs/profiles.md` section 17, [decision 0022](decisions/0022-rsa-oaep.md)); not a profile source | —¹ |
+| OpenTDF platform, `lib/ocrypto/asym_encryption.go` (line 273, `rsa.EncryptOAEP(sha1.New(), …)`) | OpenTDF (`opentdf/platform`) | commit dd44d5e (read 2026-12-22) | <https://github.com/opentdf/platform/blob/dd44d5e543be30a95b87318bfead8ec66be42b0f/lib/ocrypto/asym_encryption.go#L273> | The reason the SHA-1 RSA-OAEP variants exist (`docs/profiles.md` section 17, [decision 0022](decisions/0022-rsa-oaep.md)); not a profile source | —— |
 
 ## CAVP certificates
 
