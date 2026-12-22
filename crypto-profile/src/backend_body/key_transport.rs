@@ -557,19 +557,16 @@ mod tests {
             algorithm: Algorithm::KeyTransport(k),
         };
         let long = vec![0; k.max_plaintext_len() + 1];
-        assert_eq!(encrypt(&preferred, &pk, &long), Err(outside.clone()));
-        assert_eq!(
-            decrypt(&preferred, &sk, &ct[1..]).err(),
-            Some(outside.clone())
-        );
-        assert_eq!(decrypt(&preferred, &sk, &ct).err(), Some(outside.clone()));
+        assert_eq!(encrypt(&preferred, &pk, &long), Err(outside));
+        assert_eq!(decrypt(&preferred, &sk, &ct[1..]).err(), Some(outside));
+        assert_eq!(decrypt(&preferred, &sk, &ct).err(), Some(outside));
         assert_eq!(
             PublicKey::from_rsa_public_key(&preferred, k, &fixture(2048).raw).err(),
-            Some(outside.clone())
+            Some(outside)
         );
         assert_eq!(
             PublicKey::from_spki_der(&preferred, k, &[]).err(),
-            Some(outside.clone())
+            Some(outside)
         );
         assert_eq!(
             PrivateKey::from_pkcs8_der(&preferred, k, &[]).err(),
