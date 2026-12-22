@@ -1432,6 +1432,29 @@ macro_rules! conformance_tests {
         }
 
         #[test]
+        fn conformance_key_transport_refusal_matrix() {
+            for &(p, off, on) in $crate::conformance::golden::KEY_TRANSPORT_GOLDEN {
+                for (unclassified, admitted) in [(false, off), (true, on)] {
+                    let mut o = Options::default();
+                    o.cnsa1_unclassified_nss = unclassified;
+                    let a = admit(p, o);
+                    assert_eq!(a.key_transports(), admitted, "{p} {o}");
+                    for &k in KeyTransportAlgorithm::ALL {
+                        let want = if admitted.contains(&k) {
+                            Ok(())
+                        } else {
+                            Err(CryptoError::NotInProfile {
+                                profile: p,
+                                algorithm: Algorithm::KeyTransport(k),
+                            })
+                        };
+                        assert_eq!(a.admit_key_transport(k), want, "{p} {o} {k:?}");
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn conformance_hash_refusal_matrix() {
             for &(p, off, on) in $crate::conformance::golden::HASH_GOLDEN {
                 for (unclassified, admitted) in [(false, off), (true, on)] {
@@ -1999,7 +2022,11 @@ macro_rules! conformance_tests {
                         let opened = opener.open_in_place(&nonce, b"", &mut buf).unwrap();
                         assert_eq!(opened, b"capability", "{a:?}");
                     }
-                    Algorithm::KeyTransport(_) => assert!(cap.available, "{a:?}"),
+                    Algorithm::KeyTransport(k) => {
+                        assert!(cap.available, "{a:?}");
+                        let unrestricted = admit(Profile::Unrestricted, Options::default());
+                        assert_eq!(unrestricted.admit_key_transport(k), Ok(()), "{a:?}");
+                    }
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
             }
