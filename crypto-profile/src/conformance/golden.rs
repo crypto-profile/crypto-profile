@@ -467,7 +467,8 @@ pub const KEM_DIRECT_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
 };
 
 /// Each profile's RSA-OAEP key-transport variants with the `cnsa1_unclassified_nss` option off and
-/// on, in preference order. Every cell is available on every module line, so these hold on each one.
+/// on, in preference order. Every cell is available on every module line, so these hold on each
+/// one.
 #[doc(hidden)]
 pub const KEY_TRANSPORT_GOLDEN: &[(Profile, &[KeyTransportAlgorithm], &[KeyTransportAlgorithm])] =
     &{

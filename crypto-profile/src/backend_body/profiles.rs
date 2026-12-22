@@ -431,9 +431,9 @@ fn admitted_approved_given(
 /// admits in each named family is `Approved` for the running module. The walk, which is also the
 /// set of families it accepts, is `Family::Mac`, `Family::Kdf`, `Family::KeyAgreement`,
 /// `Family::Aead`, `Family::Hash`, `Family::Signature`, `Family::Kem`, `Family::KemDerive`,
-/// `Family::KemDirect`, then `Family::KeyTransport`; it fails on the first algorithm that is not `Approved`. Asserting nothing
-/// approves nothing: an empty `families`, or a named family `a` admits nothing in, is not a
-/// refusal. Independent of `assert_module_approves`.
+/// `Family::KemDirect`, then `Family::KeyTransport`; it fails on the first algorithm that is not
+/// `Approved`. Asserting nothing approves nothing: an empty `families`, or a named family `a`
+/// admits nothing in, is not a refusal. Independent of `assert_module_approves`.
 pub fn assert_admitted_approved(a: &Admitted, families: &[Family]) -> Result<(), CryptoError> {
     admitted_approved_given(aws_lc_rs::try_fips_mode().is_ok(), a, families, |x| {
         crypto_profile::capability(crate::MODULE, x).approval
