@@ -2042,7 +2042,7 @@ macro_rules! conformance_tests {
             unrestricted: &Admitted,
             k: KeyTransportAlgorithm,
         ) -> (key_transport::PrivateKey, key_transport::PublicKey) {
-            static KEYS: std::sync::OnceLock<Vec<(usize, Vec<u8>, Vec<u8>)>> =
+            static KEYS: std::sync::OnceLock<Vec<(usize, zeroize::Zeroizing<Vec<u8>>, Vec<u8>)>> =
                 std::sync::OnceLock::new();
             let keys = KEYS.get_or_init(|| {
                 [
@@ -2055,7 +2055,7 @@ macro_rules! conformance_tests {
                     let pair = signature::KeyPair::generate(unrestricted, s).unwrap();
                     (
                         bits,
-                        pair.to_pkcs8_der().unwrap().to_vec(),
+                        pair.to_pkcs8_der().unwrap(),
                         pair.public_key().to_vec(),
                     )
                 })

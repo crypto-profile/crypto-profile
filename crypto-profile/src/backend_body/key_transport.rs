@@ -2,9 +2,8 @@
 //! key, for the holder of the private key. Keys are not bound to a profile (as in `signature`):
 //! each constructor admits the variant at load, and `encrypt` and `decrypt` admit it again.
 //!
-//! SHA-1 honesty (design R2): the SHA-1 variants exist because a profile's own text admits them;
-//! no module line approves any RSA-OAEP variant, so every capability cell is `NotApproved`. The
-//! label is always empty, and the hash of OAEP and of its MGF1 is the variant's one hash.
+//! The variants, their SHA-1 members and their approval are described at
+//! [`KeyTransportAlgorithm`](crate::KeyTransportAlgorithm). The label is always empty.
 use super::pkcs8;
 use super::signature::rsa_public_key_is;
 use crate::{Admitted, CryptoError, KeyTransportAlgorithm as K};
@@ -347,6 +346,46 @@ mod tests {
                 PublicKey::from_spki_der(&u, variant, &spki(&f.raw)).err(),
                 Some(CryptoError::KeyTransportPublicKey { algorithm: variant }),
                 "{variant} {bits}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_off_by_one_bit_or_with_another_exponent_is_refused() {
+        use super::super::signature::tests::{
+            RSA_2049, RSA_3071, RSA_3073, RSA_4095, RSA_4097, RSA_E3, RSA_E65539, der,
+        };
+        use aws_lc_rs::signature::KeyPair as _;
+        let u = unrestricted();
+        for (variant, h) in [
+            (K::RsaOaep2048Sha256, RSA_2049),
+            (K::RsaOaep3072Sha256, RSA_3071),
+            (K::RsaOaep3072Sha256, RSA_3073),
+            (K::RsaOaep4096Sha256, RSA_4095),
+            (K::RsaOaep4096Sha256, RSA_4097),
+            (K::RsaOaep2048Sha256, RSA_E3),
+            (K::RsaOaep2048Sha256, RSA_E65539),
+        ] {
+            let pkcs8 = der(h);
+            let raw = sig::RsaKeyPair::from_pkcs8(&pkcs8)
+                .unwrap()
+                .public_key()
+                .as_ref()
+                .to_vec();
+            assert_eq!(
+                PrivateKey::from_pkcs8_der(&u, variant, &pkcs8).err(),
+                Some(CryptoError::KeyTransportPrivateKey { algorithm: variant }),
+                "{variant} {h:.16}"
+            );
+            assert_eq!(
+                PublicKey::from_rsa_public_key(&u, variant, &raw).err(),
+                Some(CryptoError::KeyTransportPublicKey { algorithm: variant }),
+                "{variant} {h:.16}"
+            );
+            assert_eq!(
+                PublicKey::from_spki_der(&u, variant, &spki(&raw)).err(),
+                Some(CryptoError::KeyTransportPublicKey { algorithm: variant }),
+                "{variant} {h:.16}"
             );
         }
     }
