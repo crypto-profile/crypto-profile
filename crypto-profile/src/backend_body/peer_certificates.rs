@@ -95,6 +95,12 @@ fn positive_integer<'a>(der: &mut Der<'a>) -> Result<&'a [u8], PeerCertificateVi
     }
 }
 
+/// Whether a minimal big-endian exponent is odd with 2^16 < e < 2^256. An odd value of three
+/// minimal bytes is at least 2^16 + 1.
+fn exponent_in_range(e: &[u8]) -> bool {
+    (3..=32).contains(&e.len()) && e.last().is_some_and(|b| b & 1 == 1)
+}
+
 /// Decodes a complete DER SubjectPublicKeyInfo into a bounded key descriptor.
 ///
 /// Input is limited to 16384 bytes. Structural checks do not replace the verifier's
@@ -120,10 +126,15 @@ pub fn parse_spki(der: &[u8]) -> Result<PeerKey, PeerCertificateViolation> {
             }
             let mut rsa = sequence(key)?;
             let modulus = positive_integer(&mut rsa)?;
-            positive_integer(&mut rsa)?;
+            let exponent = positive_integer(&mut rsa)?;
             rsa.end()?;
             let bits = modulus.len() * 8 - modulus[0].leading_zeros() as usize;
-            Ok(PeerKey::Rsa(u16::try_from(bits).map_err(|_| Malformed)?))
+            let bits = u16::try_from(bits).map_err(|_| Malformed)?;
+            Ok(if exponent_in_range(exponent) {
+                PeerKey::Rsa(bits)
+            } else {
+                PeerKey::RsaExponentOutOfRange(bits)
+            })
         }
         [0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1] => {
             let curve = algorithm.oid()?;
@@ -279,20 +290,25 @@ pub fn check_leaf(profile: Profile, cert: &CertificateDer<'_>) -> Result<(), Tls
 fn key_allowed(rule: &crate::PeerKeyRule, key: PeerKey) -> bool {
     match key {
         PeerKey::Ec(curve) => rule.ec_curves.contains(&curve),
-        PeerKey::Rsa(bits) => {
-            bits <= 8192
-                && (!rule.rsa_even_bits || bits % 2 == 0)
-                && match rule.rsa {
-                    Some(RsaSizeRule::Minimum(min)) => bits >= min,
-                    Some(RsaSizeRule::Exact(sizes)) => sizes.contains(&bits),
-                    None => false,
-                    Some(_) => false,
-                }
+        PeerKey::Rsa(bits) => rsa_size_allowed(rule, bits),
+        PeerKey::RsaExponentOutOfRange(bits) => {
+            !rule.rsa_exponent_bounded && rsa_size_allowed(rule, bits)
         }
         PeerKey::Ed25519 => rule.ed25519,
         PeerKey::MlDsa(set) => rule.ml_dsa.contains(&set),
         _ => false,
     }
+}
+
+fn rsa_size_allowed(rule: &crate::PeerKeyRule, bits: u16) -> bool {
+    bits <= 8192
+        && (!rule.rsa_even_bits || bits.is_multiple_of(2))
+        && match rule.rsa {
+            Some(RsaSizeRule::Minimum(min)) => bits >= min,
+            Some(RsaSizeRule::Exact(sizes)) => sizes.contains(&bits),
+            None => false,
+            Some(_) => false,
+        }
 }
 
 fn digest(der: &[u8]) -> Result<Option<crate::HashAlgorithm>, PeerCertificateViolation> {
@@ -646,6 +662,10 @@ mod tests {
     }
 
     fn rsa(bits: u16) -> Vec<u8> {
+        rsa_with_exponent(bits, &[1, 0, 1])
+    }
+
+    fn rsa_with_exponent(bits: u16, exponent: &[u8]) -> Vec<u8> {
         let mut n = vec![0; usize::from(bits).div_ceil(8)];
         n[0] = 1 << ((bits - 1) % 8);
         let last = n.len() - 1;
@@ -653,7 +673,7 @@ mod tests {
         if n[0] & 0x80 != 0 {
             n.insert(0, 0);
         }
-        rsa_integer(&n, &[1, 0, 1])
+        rsa_integer(&n, exponent)
     }
 
     fn ec(curve: &[u8], size: usize) -> Vec<u8> {
@@ -1014,7 +1034,75 @@ mod tests {
             assert_eq!(parse_spki(&spki(oid, &[], &vec![1; size])), Ok(key));
         }
         let absent = spki(RSA, &[], &tlv(0x30, &[2, 1, 1, 2, 1, 3]));
-        assert_eq!(parse_spki(&absent), Ok(PeerKey::Rsa(1)));
+        assert_eq!(parse_spki(&absent), Ok(PeerKey::RsaExponentOutOfRange(1)));
+    }
+
+    #[test]
+    fn an_rsa_exponent_is_classified_at_its_bounds() {
+        let below_2_256 = [&[0][..], &[0xff; 32]].concat();
+        let above_2_256 = [&[1][..], &[0; 31], &[1]].concat();
+        for (exponent, in_range) in [
+            (&[1][..], false),
+            (&[3], false),
+            (&[0, 0xff, 0xff], false),
+            (&[1, 0, 0], false),
+            (&[1, 0, 1], true),
+            (&[1, 0, 2], false),
+            (&[1, 0, 3], true),
+            (&below_2_256, true),
+            (&above_2_256, false),
+        ] {
+            let expected = if in_range {
+                PeerKey::Rsa(2048)
+            } else {
+                PeerKey::RsaExponentOutOfRange(2048)
+            };
+            assert_eq!(
+                parse_spki(&rsa_with_exponent(2048, exponent)),
+                Ok(expected),
+                "{exponent:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_rsa_exponent_out_of_range_is_refused_where_the_profile_bounds_it() {
+        use Profile::*;
+        for (profile, bits, allowed) in [
+            (Unrestricted, 2047, false),
+            (Unrestricted, 2048, true),
+            (Unrestricted, 2049, true),
+            (Unrestricted, 8192, true),
+            (Unrestricted, 8193, false),
+            (Preferred, 2048, false),
+            (Preferred, 3072, true),
+            (Cnsa2, 3072, false),
+            (Cnsa1, 3072, false),
+            (Cnsa1, 4096, false),
+            (Bsi, 3000, false),
+            (Bsi, 3072, false),
+            (Fips1403, 2048, false),
+            (Fips1403, 3072, false),
+            (Fips1402, 2048, false),
+            (Fips1402, 3072, false),
+        ] {
+            let key = PeerKey::RsaExponentOutOfRange(bits);
+            let cert = certificate(&rsa_with_exponent(bits, &[3]), true);
+            let expected = if allowed {
+                Ok(())
+            } else {
+                Err(TlsError::PeerCertificate {
+                    profile,
+                    violation: PeerCertificateViolation::LeafKey(key),
+                })
+            };
+            assert_eq!(check_leaf(profile, &cert), expected, "{profile:?} {bits}");
+            assert_eq!(
+                key_allowed(&peer_certificate_rule(profile).issuer_keys, key),
+                allowed,
+                "{profile:?} {bits}"
+            );
+        }
     }
 
     #[test]
@@ -1315,7 +1403,7 @@ mod tests {
             rsa_integer(&[1], &[0, 0x80]),
         ] {
             if der == rsa_integer(&[1], &[0, 0x80]) {
-                assert_eq!(parse_spki(&der), Ok(PeerKey::Rsa(1)));
+                assert_eq!(parse_spki(&der), Ok(PeerKey::RsaExponentOutOfRange(1)));
             } else {
                 assert_eq!(parse_spki(&der), Err(PeerCertificateViolation::Malformed));
             }

@@ -1954,6 +1954,117 @@ mod tests {
         }
     }
 
+    struct RawRsa(aws_lc_rs::signature::RsaKeyPair);
+    impl rcgen::PublicKeyData for RawRsa {
+        fn der_bytes(&self) -> &[u8] {
+            aws_lc_rs::signature::KeyPair::public_key(&self.0).as_ref()
+        }
+        fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+            &rcgen::PKCS_RSA_SHA384
+        }
+    }
+    impl rcgen::SigningKey for RawRsa {
+        fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+            let mut sig = vec![0; self.0.public_modulus_len()];
+            self.0
+                .sign(
+                    &aws_lc_rs::signature::RSA_PKCS1_SHA384,
+                    &aws_lc_rs::rand::SystemRandom::new(),
+                    msg,
+                    &mut sig,
+                )
+                .unwrap();
+            Ok(sig)
+        }
+    }
+
+    #[test]
+    fn peer_certificates_refuse_an_rsa_exponent_of_three_only_under_the_rule() {
+        use crate::signature::tests::{RSA_E3, der};
+        use crate::{PeerCertificateViolation as E, PeerKey, Profile};
+        use rcgen::{CertificateParams, Issuer};
+        use rustls::server::danger::ClientCertVerifier;
+        let small = RawRsa(aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der(RSA_E3)).unwrap());
+        let sound = crate::test_support::key_pair(S::EcdsaP384Sha384).unwrap();
+        let key = PeerKey::RsaExponentOutOfRange(2048);
+        let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let leaf = CertificateParams::new(vec!["localhost".into()]).unwrap();
+        let issued = [
+            (
+                ca.self_signed(&small).unwrap(),
+                leaf.signed_by(&sound, &Issuer::new(ca.clone(), &small))
+                    .unwrap(),
+                E::IssuerKey(key),
+            ),
+            (
+                ca.self_signed(&sound).unwrap(),
+                leaf.signed_by(&small, &Issuer::new(ca.clone(), &sound))
+                    .unwrap(),
+                E::LeafKey(key),
+            ),
+        ];
+        for (root, leaf, violation) in issued {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(root.der().clone()).unwrap();
+            let roots = Arc::new(roots);
+            for (rule, refused) in [
+                (None, None),
+                (Some(PeerCertificateRuleId::Unrestricted), None),
+                (
+                    Some(PeerCertificateRuleId::Fips1403),
+                    Some(Profile::Fips1403),
+                ),
+                (
+                    Some(PeerCertificateRuleId::Fips1402),
+                    Some(Profile::Fips1402),
+                ),
+            ] {
+                let policy = Policy {
+                    peer_certificate_rule: rule,
+                    ..one13(K::Secp384r1)
+                };
+                let server = server_cert_verifier_builder(roots.clone(), &policy)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let client = client_cert_verifier_builder(roots.clone(), &policy)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                for result in [
+                    server
+                        .verify_server_cert(
+                            leaf.der(),
+                            &[],
+                            &ServerName::try_from("localhost").unwrap(),
+                            &[],
+                            UnixTime::now(),
+                        )
+                        .map(|_| ()),
+                    client
+                        .verify_client_cert(leaf.der(), &[], UnixTime::now())
+                        .map(|_| ()),
+                ] {
+                    let Some(profile) = refused else {
+                        result.unwrap();
+                        continue;
+                    };
+                    let rustls::Error::InvalidCertificate(rustls::CertificateError::Other(
+                        rustls::OtherError(cause),
+                    )) = result.unwrap_err()
+                    else {
+                        panic!("missing typed chain cause")
+                    };
+                    assert_eq!(
+                        cause.downcast_ref::<TlsError>(),
+                        Some(&TlsError::PeerCertificate { profile, violation })
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn peer_certificates_forbidden_intermediate_edges() {
         use crate::{
