@@ -77,9 +77,9 @@ impl fmt::Debug for DerivedKey {
 pub enum Spec<'a> {
     /// RFC 5869 HKDF (SP 800-56C Rev. 2 §5) in one call: extract, then expand. The pseudorandom
     /// key never leaves the module. `salt` `None` or empty is RFC 5869's default, HashLen zero
-    /// bytes. `salt` and `info` are treated as non-secret: the module's binding copies them without
-    /// wiping. `info` binds the key to its use: a purpose label, the parties' identifiers, the
-    /// public keys each contributed.
+    /// bytes. `salt` and `info` are treated as non-secret: pass a secret in neither. `info` binds
+    /// the key to its use: a purpose label, the parties' identifiers, the public keys each
+    /// contributed.
     Hkdf {
         /// An HKDF algorithm.
         algorithm: KdfAlgorithm,

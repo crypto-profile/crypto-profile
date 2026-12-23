@@ -166,7 +166,7 @@ These AWS-LC FIPS 4.0.0 certificates sourced the 4.x cells while no 4.x security
 
 ## 4.x backend provenance
 
-The 4.x backend pins aws-lc-rs 1.19.0 and aws-lc-fips-sys 0.14.5, which bundles AWS-LC 4.3.0, a later revision of the AWS-LC FIPS 4.x line. The certificates below cover that line; their certified release is 4.0.0, built from aws/aws-lc at `1276fc7d9cd0f509000294e9657914c3a23e65d2` (§11.1 of each policy).
+The 4.x backend pins aws-lc-rs 1.20.0 and aws-lc-fips-sys 0.14.5, which bundles AWS-LC 4.3.0, a later revision of the AWS-LC FIPS 4.x line. The certificates below cover that line; their certified release is 4.0.0, built from aws/aws-lc at `1276fc7d9cd0f509000294e9657914c3a23e65d2` (§11.1 of each policy).
 
 | Document | Issuer | Edition | Link | Used by | SHA-256 |
 |---|---|---|---|---|---|
