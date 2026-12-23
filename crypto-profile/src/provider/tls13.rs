@@ -13,6 +13,7 @@ use rustls::{
     CipherSuite, ConnectionTrafficSecrets, ContentType, Error, ProtocolVersion,
     SupportedCipherSuite, Tls13CipherSuite,
 };
+use zeroize::Zeroizing;
 
 pub(crate) static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
     SupportedCipherSuite::Tls13(&Tls13CipherSuite {
@@ -354,7 +355,7 @@ impl HkdfExpander for AwsLcHkdfExpander {
     }
 
     fn expand_block(&self, info: &[&[u8]]) -> OkmBlock {
-        let mut buf = [0u8; OkmBlock::MAX_LEN];
+        let mut buf: Zeroizing<[u8; OkmBlock::MAX_LEN]> = Zeroizing::new([0; OkmBlock::MAX_LEN]);
         let output = &mut buf[..self.hash_len()];
         if self.expand_slice(info, output).is_err() {
             unpredictable(output);
