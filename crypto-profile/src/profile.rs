@@ -3,8 +3,8 @@
 //! validated for it is a separate check.
 use crate::algorithm::{
     AeadAlgorithm, Algorithm, CipherSuite as C, HashAlgorithm, KdfAlgorithm, KemAlgorithm,
-    KeyAgreementAlgorithm, KxGroup as K, MacAlgorithm, SignatureAlgorithm as S,
-    TlsSignatureScheme as T, TlsVersion as V,
+    KeyAgreementAlgorithm, KeyTransportAlgorithm, KxGroup as K, MacAlgorithm,
+    SignatureAlgorithm as S, TlsSignatureScheme as T, TlsVersion as V,
 };
 use crate::capability::{Module, capability};
 use crate::error::{CryptoError, Family};
@@ -159,8 +159,8 @@ impl FromStr for Profile {
 }
 
 /// Options applied on top of any profile. The default changes nothing; `cnsa1_unclassified_nss`
-/// widens `cnsa1`'s MACs, HKDFs, hashes and signatures, and the others narrow. Outside this crate,
-/// build it from `Options::default()` and set the fields you need.
+/// widens `cnsa1`'s MACs, HKDFs, hashes, signatures and key transport, and the others narrow.
+/// Outside this crate, build it from `Options::default()` and set the fields you need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub struct Options {
@@ -172,10 +172,11 @@ pub struct Options {
     /// Admit HMAC-SHA256, HKDF-SHA256 and SHA-256 hashing under `cnsa1`, as CNSSP 15 (20 October
     /// 2016) Annex B ¶2b (p. B-2) allows SHA-256 in the near term for UNCLASSIFIED NSS data and
     /// community-of-interest separation only, and 2048-bit RSA signatures with SHA-384 (PSS and
-    /// PKCS#1 v1.5), as ¶2b allows RSA "at the 2048 bit level". Ignored by every other profile, and
-    /// by every family but message authentication, HKDF, hashing and signatures outside TLS. It
-    /// admits no one-step KDF and no curve but P-384, for key agreement or ECDSA, and does not
-    /// widen `cnsa1`'s AEADs beyond AES-256-GCM or its TLS key algorithms. Off by default.
+    /// PKCS#1 v1.5) and 2048-bit RSA-OAEP with SHA-384, as ¶2b allows RSA "at the 2048 bit level".
+    /// Ignored by every other profile, and by every family but message authentication, HKDF,
+    /// hashing, signatures and key transport outside TLS. It admits no one-step KDF and no curve
+    /// but P-384, for key agreement or ECDSA, and does not widen `cnsa1`'s AEADs beyond AES-256-GCM
+    /// or its TLS key algorithms. Off by default.
     pub cnsa1_unclassified_nss: bool,
 }
 
@@ -233,6 +234,8 @@ pub struct ProfileSpec {
     pub kems: &'static [KemAlgorithm],
     /// Key encapsulation outputs usable directly as AEAD keys.
     pub kem_direct: &'static [KemAlgorithm],
+    /// RSA-OAEP key transport, outside TLS.
+    pub key_transports: &'static [KeyTransportAlgorithm],
 }
 
 impl Profile {
@@ -261,6 +264,8 @@ impl Profile {
 /// - AEADs: AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305: every AEAD the backends implement.
 /// - KEMs: ML-KEM-1024, ML-KEM-768 and ML-KEM-512: every parameter set the backends implement.
 /// - KEM direct exit: the same: every parameter set the backends implement.
+/// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1:
+///   every variant the backends implement, SHA-1 last at each modulus.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384 and SHA3-256: every hash the backends
 ///   implement.
 /// - Signatures: ML-DSA-87; ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256;
@@ -346,6 +351,20 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
         KemAlgorithm::MlKem768,
         KemAlgorithm::MlKem512,
     ],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep4096Sha1,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha1,
+        KeyTransportAlgorithm::RsaOaep2048Sha512,
+        KeyTransportAlgorithm::RsaOaep2048Sha384,
+        KeyTransportAlgorithm::RsaOaep2048Sha256,
+        KeyTransportAlgorithm::RsaOaep2048Sha1,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -410,6 +429,9 @@ pub const UNRESTRICTED: ProfileSpec = ProfileSpec {
 ///   ML-KEM-768 "will not be approved beyond 2030" (p. 10). ML-KEM-512 excluded: not named.
 /// - KEM direct exit: ML-KEM-1024 and ML-KEM-768: ISM p. 5, "encapsulating encryption session
 ///   keys"; our reading is that K is the session key.
+/// - Key transport: RSA-OAEP at 4096 and 3072 bits with SHA-384, SHA-512 and SHA-256. ISM p. 6;
+///   ISM-1765 (p. 10), which names no padding; ISM-1767 (p. 11). RSA 2048 excluded: ISM-1765.
+///   SHA-1 excluded: not approved.
 /// - Hashes: SHA-512, SHA-384, SHA-256. "The only approved hashing algorithm for general-purpose
 ///   use is Secure Hashing Algorithm 2 (SHA-2)" (p. 6); ISM-1767 (p. 11), an output size of at
 ///   least 256 bits, "preferably SHA-384 or SHA-512". SHA-256 "will not be approved beyond 2030"
@@ -471,6 +493,14 @@ pub const PREFERRED: ProfileSpec = ProfileSpec {
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
     kems: &[KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
     kem_direct: &[KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -507,6 +537,8 @@ pub const PREFERRED: ProfileSpec = ProfileSpec {
 ///   ¶8a and fn. 1 (p. 5): RFC 9151 §4 (AES-256 in GCM) and RFC 9206.
 /// - KEMs: ML-KEM-1024: CNSSP 15 (December 2024) Annex B ¶1 table (p. B-1).
 /// - No KEM direct exit: CNSSP 15 names no use of the KEM output; the silence rule (decision 0008).
+/// - No key transport: CNSSP 15 (December 2024) Annex B ¶1 (p. B-1) lists ML-KEM-1024 as the only
+///   key establishment.
 /// - Hashes: SHA-384, SHA-512, in the MAC and KDF order. Annex B ¶1 table (p. B-1), "Use SHA-384 or
 ///   SHA-512 to protect up to TOP SECRET"; Annex B governs over RFC 9206 §4's SHA-384 only, which
 ///   fn. 1 (p. 5) says "will need to be updated for CNSA 2.0". SHA3 excluded: SHA3-384 or SHA3-512
@@ -524,6 +556,7 @@ pub const CNSA2: ProfileSpec = ProfileSpec {
     aeads: &[AeadAlgorithm::Aes256Gcm],
     kems: &[KemAlgorithm::MlKem1024],
     kem_direct: &[],
+    key_transports: &[],
     hashes: &[HashAlgorithm::Sha384, HashAlgorithm::Sha512],
     signatures: &[S::MlDsa87],
 };
@@ -553,6 +586,9 @@ pub const CNSA2: ProfileSpec = ProfileSpec {
 ///   in GCM). `Options::cnsa1_unclassified_nss` does not widen it: ¶2b (p. B-2) names RSA, DH
 ///   and SHA-256 only.
 /// - No KEMs: CNSA 1.0 names no post-quantum algorithm.
+/// - Key transport: RSA-OAEP at 4096 and 3072 bits with SHA-384. Annex B ¶1 (p. B-1), citing SP
+///   800-56B Rev 1; RFC 9151 §4. `Options::cnsa1_unclassified_nss` adds 2048 bits under ¶2b
+///   (p. B-2). SHA-1, SHA-256 and SHA-512 excluded: the edition names SHA-384 (decision 0008).
 /// - Hashes: SHA-384. Annex B ¶1 table (p. B-1), "Use SHA-384 to protect up to TOP SECRET".
 ///   `Options::cnsa1_unclassified_nss` adds SHA-256 under ¶2b (p. B-2), "SHA-256 in the near
 ///   term". SHA-512 and SHA3 excluded: the edition names neither (decision 0008).
@@ -577,6 +613,10 @@ pub const CNSA1: ProfileSpec = ProfileSpec {
     aeads: &[AeadAlgorithm::Aes256Gcm],
     kems: &[],
     kem_direct: &[],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+    ],
     hashes: &[HashAlgorithm::Sha384],
     signatures: &[
         S::EcdsaP384Sha384,
@@ -609,6 +649,8 @@ pub const CNSA1: ProfileSpec = ProfileSpec {
 ///   recommended".
 /// - No KEMs: TR-02102-1 (2026-01) §2 (p. 26), "currently only recommends the hybrid use"; pure
 ///   ML-KEM is refused.
+/// - Key transport: RSA-OAEP at 4096 and 3072 bits with SHA-512, SHA-384 and SHA-256. TR-02102-1
+///   Table 2.4 (p. 33), Table 2.2 (p. 30); hashes Table 4.1 (p. 47). SHA-1 excluded.
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. TR-02102-1 Table 4.1
 ///   (p. 47), "Recommended hash functions".
 /// - Signatures: RSA 4096 and 3072 with PSS. TR-02102-1 Table 5.4 (p. 52), EMSA-PSS; §5.3.1
@@ -651,6 +693,14 @@ pub const BSI: ProfileSpec = ProfileSpec {
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
     kems: &[],
     kem_direct: &[],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -702,6 +752,10 @@ pub const BSI: ProfileSpec = ProfileSpec {
 /// - KEMs: ML-KEM-1024, ML-KEM-768 and ML-KEM-512: IG D.S Scenario 1 (19 August 2026 edition,
 ///   p. 223); SP 800-140D list §6.2.10.
 /// - KEM direct exit: the same: SP 800-227 §4.1 step 5 and §4.3.
+/// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1.
+///   SP 800-56B r2 §6.3 (p. 38), §9.2; SP 800-131A r2 Table 5 (p. 15), and Table 8 (p. 18), SHA-1
+///   "acceptable" for non-digital-signature use; IG D.G (p. 191). SHA-1 last at each
+///   modulus, on the crate's reading of these texts (decision 0022).
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. CMVP SP 800-140C list
 ///   §6.2.4.1 (FIPS 180-4) and §6.2.4.2 (FIPS 202), through SP 800-140C r2 §6.2 (p. 2); SP
 ///   800-131A r2 Table 8 (pp. 18-19); IG C.C Resolution 1 (p. 138), SHA-3 "as the standalone
@@ -781,6 +835,20 @@ pub const FIPS1403: ProfileSpec = ProfileSpec {
         KemAlgorithm::MlKem768,
         KemAlgorithm::MlKem512,
     ],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep4096Sha1,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha1,
+        KeyTransportAlgorithm::RsaOaep2048Sha512,
+        KeyTransportAlgorithm::RsaOaep2048Sha384,
+        KeyTransportAlgorithm::RsaOaep2048Sha256,
+        KeyTransportAlgorithm::RsaOaep2048Sha1,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -827,6 +895,11 @@ pub const FIPS1403: ProfileSpec = ProfileSpec {
 /// - AEADs: AES-256-GCM, AES-128-GCM. Annex A (pp. 1, 3): AES, SP 800-38D; IV rules, FIPS 140-2
 ///   IG A.5. ChaCha20-Poly1305 excluded: Annex A.
 /// - No KEMs: Annex A and Annex D name no ML-KEM.
+/// - Key transport: RSA-OAEP at 4096, 3072 and 2048 bits with SHA-512, SHA-384, SHA-256 and SHA-1.
+///   Annex D items 6-7 (p. 1), SP 800-56B Rev 2 and the 2009 edition; FIPS 140-2 IG D.9 (pp.
+///   243-244); SP 800-131A r2 Table 5 (p. 15) and Table 8 (p. 18), SHA-1 "acceptable" for
+///   non-digital-signature use. SHA-1 last at each modulus, on the crate's reading of these texts
+///   (decision 0022).
 /// - Hashes: SHA-512, SHA-384, SHA-256, SHA3-512, SHA3-384, SHA3-256. Annex A (p. 2), FIPS 180-4
 ///   and FIPS 202; FIPS 140-2 IG A.11 Resolution 1 (p. 216), SHA-3 "as the standalone functions".
 /// - Signatures: ECDSA on P-384, on P-521 with SHA-512 and with SHA-384, and on P-256; RSA 4096,
@@ -885,6 +958,20 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
     aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
     kems: &[],
     kem_direct: &[],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep4096Sha1,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha1,
+        KeyTransportAlgorithm::RsaOaep2048Sha512,
+        KeyTransportAlgorithm::RsaOaep2048Sha384,
+        KeyTransportAlgorithm::RsaOaep2048Sha256,
+        KeyTransportAlgorithm::RsaOaep2048Sha1,
+    ],
     hashes: &[
         HashAlgorithm::Sha512,
         HashAlgorithm::Sha384,
@@ -1029,6 +1116,8 @@ pub struct AdmittedSelection {
     pub kems: Vec<KemAlgorithm>,
     /// Key encapsulation outputs usable directly as AEAD keys.
     pub kem_direct: Vec<KemAlgorithm>,
+    /// RSA-OAEP key transport.
+    pub key_transports: Vec<KeyTransportAlgorithm>,
     /// Entries unavailable on the module line, in family and preference order.
     pub excluded: Vec<Algorithm>,
 }
@@ -1051,11 +1140,13 @@ fn select_admitted_with(
     let mut kdfs = spec.kdfs.to_vec();
     let mut hashes = spec.hashes.to_vec();
     let mut signatures = spec.signatures.to_vec();
+    let mut key_transports = spec.key_transports.to_vec();
     if options.cnsa1_unclassified_nss {
         macs.extend_from_slice(unclassified_nss_macs(profile));
         kdfs.extend_from_slice(unclassified_nss_kdfs(profile));
         hashes.extend_from_slice(unclassified_nss_hashes(profile));
         signatures.extend_from_slice(unclassified_nss_signatures(profile));
+        key_transports.extend_from_slice(unclassified_nss_key_transports(profile));
     }
     let mut key_agreements = spec.key_agreements.to_vec();
     let mut aeads = spec.aeads.to_vec();
@@ -1085,6 +1176,12 @@ fn select_admitted_with(
         &available,
         &mut excluded,
     );
+    retain_available(
+        &mut key_transports,
+        Algorithm::KeyTransport,
+        &available,
+        &mut excluded,
+    );
     AdmittedSelection {
         macs,
         kdfs,
@@ -1094,6 +1191,7 @@ fn select_admitted_with(
         signatures,
         kems,
         kem_direct,
+        key_transports,
         excluded,
     }
 }
@@ -1140,6 +1238,18 @@ fn unclassified_nss_kdfs(p: Profile) -> &'static [KdfAlgorithm] {
 fn unclassified_nss_hashes(p: Profile) -> &'static [HashAlgorithm] {
     match p {
         Profile::Cnsa1 => &[HashAlgorithm::Sha256],
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => &[],
+    }
+}
+
+fn unclassified_nss_key_transports(p: Profile) -> &'static [KeyTransportAlgorithm] {
+    match p {
+        Profile::Cnsa1 => &[KeyTransportAlgorithm::RsaOaep2048Sha384],
         Profile::Unrestricted
         | Profile::Preferred
         | Profile::Cnsa2
@@ -1278,6 +1388,7 @@ mod tests {
             no_duplicates(s.aeads);
             no_duplicates(s.hashes);
             no_duplicates(s.signatures);
+            no_duplicates(s.key_transports);
             assert!(!s.versions.is_empty() && !s.kx_groups.is_empty(), "{p}");
             assert!(
                 !s.signature_schemes.is_empty() && !s.key_algorithms.is_empty(),
@@ -1470,6 +1581,7 @@ mod tests {
             signatures: &[],
             kems: &[],
             kem_direct: &[],
+            key_transports: &[],
         };
         let empty = |category| {
             Err(CryptoError::EmptyProfile {
@@ -1879,6 +1991,7 @@ mod tests {
             aeads: &[],
             hashes: &[],
             signatures: &[],
+            key_transports: &[],
             ..BSI
         };
         assert_eq!(
@@ -1892,6 +2005,7 @@ mod tests {
                 signatures: vec![],
                 kems: vec![],
                 kem_direct: vec![],
+                key_transports: vec![],
                 excluded: vec![],
             }
         );
@@ -1916,6 +2030,8 @@ mod tests {
             Algorithm::Signature(S::Rsa3072Sha384Pss),
             Algorithm::Kem(KemAlgorithm::MlKem512),
             Algorithm::KemDirect(KemAlgorithm::MlKem1024),
+            Algorithm::KeyTransport(KeyTransportAlgorithm::RsaOaep4096Sha1),
+            Algorithm::KeyTransport(KeyTransportAlgorithm::RsaOaep2048Sha256),
         ];
         assert_eq!(
             select_admitted_with(Profile::Fips1403, &FIPS1403, Options::default(), |a| {
@@ -1945,6 +2061,21 @@ mod tests {
                 ],
                 kems: vec![KemAlgorithm::MlKem1024, KemAlgorithm::MlKem768],
                 kem_direct: vec![KemAlgorithm::MlKem768, KemAlgorithm::MlKem512],
+                key_transports: {
+                    use KeyTransportAlgorithm as T;
+                    vec![
+                        T::RsaOaep4096Sha512,
+                        T::RsaOaep4096Sha384,
+                        T::RsaOaep4096Sha256,
+                        T::RsaOaep3072Sha512,
+                        T::RsaOaep3072Sha384,
+                        T::RsaOaep3072Sha256,
+                        T::RsaOaep3072Sha1,
+                        T::RsaOaep2048Sha512,
+                        T::RsaOaep2048Sha384,
+                        T::RsaOaep2048Sha1,
+                    ]
+                },
                 excluded: lacking.to_vec(),
             }
         );

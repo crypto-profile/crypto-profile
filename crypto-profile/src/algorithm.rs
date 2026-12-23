@@ -839,6 +839,175 @@ impl fmt::Display for KemAlgorithm {
     }
 }
 
+/// An RSA-OAEP key-transport algorithm outside TLS: a modulus size and the hash that OAEP and its
+/// MGF1 both use (RFC 8017 §7.1, SP 800-56B Rev. 2).
+///
+/// SHA-1 variants exist for interoperability with deployed key-access services, such as OpenTDF's.
+/// SHA-1 is used only inside the OAEP padding and is never offered as a [`HashAlgorithm`]. Every
+/// RSA-OAEP cell, SHA-1 or not, is `NotApproved` on every module, and the profiles `preferred`,
+/// `bsi`, `cnsa1` and `cnsa2` refuse SHA-1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum KeyTransportAlgorithm {
+    /// RSA-OAEP with a 2048-bit modulus, SHA-1 and MGF1 with SHA-1 (RFC 8017 §7.1).
+    RsaOaep2048Sha1,
+    /// RSA-OAEP with a 2048-bit modulus, SHA-256 and MGF1 with SHA-256 (RFC 8017 §7.1).
+    RsaOaep2048Sha256,
+    /// RSA-OAEP with a 2048-bit modulus, SHA-384 and MGF1 with SHA-384 (RFC 8017 §7.1).
+    RsaOaep2048Sha384,
+    /// RSA-OAEP with a 2048-bit modulus, SHA-512 and MGF1 with SHA-512 (RFC 8017 §7.1).
+    RsaOaep2048Sha512,
+    /// RSA-OAEP with a 3072-bit modulus, SHA-1 and MGF1 with SHA-1 (RFC 8017 §7.1).
+    RsaOaep3072Sha1,
+    /// RSA-OAEP with a 3072-bit modulus, SHA-256 and MGF1 with SHA-256 (RFC 8017 §7.1).
+    RsaOaep3072Sha256,
+    /// RSA-OAEP with a 3072-bit modulus, SHA-384 and MGF1 with SHA-384 (RFC 8017 §7.1).
+    RsaOaep3072Sha384,
+    /// RSA-OAEP with a 3072-bit modulus, SHA-512 and MGF1 with SHA-512 (RFC 8017 §7.1).
+    RsaOaep3072Sha512,
+    /// RSA-OAEP with a 4096-bit modulus, SHA-1 and MGF1 with SHA-1 (RFC 8017 §7.1).
+    RsaOaep4096Sha1,
+    /// RSA-OAEP with a 4096-bit modulus, SHA-256 and MGF1 with SHA-256 (RFC 8017 §7.1).
+    RsaOaep4096Sha256,
+    /// RSA-OAEP with a 4096-bit modulus, SHA-384 and MGF1 with SHA-384 (RFC 8017 §7.1).
+    RsaOaep4096Sha384,
+    /// RSA-OAEP with a 4096-bit modulus, SHA-512 and MGF1 with SHA-512 (RFC 8017 §7.1).
+    RsaOaep4096Sha512,
+}
+
+impl KeyTransportAlgorithm {
+    /// Every key-transport algorithm.
+    pub const ALL: &'static [KeyTransportAlgorithm] = &[
+        KeyTransportAlgorithm::RsaOaep2048Sha1,
+        KeyTransportAlgorithm::RsaOaep2048Sha256,
+        KeyTransportAlgorithm::RsaOaep2048Sha384,
+        KeyTransportAlgorithm::RsaOaep2048Sha512,
+        KeyTransportAlgorithm::RsaOaep3072Sha1,
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+        KeyTransportAlgorithm::RsaOaep3072Sha384,
+        KeyTransportAlgorithm::RsaOaep3072Sha512,
+        KeyTransportAlgorithm::RsaOaep4096Sha1,
+        KeyTransportAlgorithm::RsaOaep4096Sha256,
+        KeyTransportAlgorithm::RsaOaep4096Sha384,
+        KeyTransportAlgorithm::RsaOaep4096Sha512,
+    ];
+
+    /// The position of `self` in [`Self::ALL`].
+    #[cfg(test)]
+    pub(crate) const fn ordinal(self) -> usize {
+        match self {
+            KeyTransportAlgorithm::RsaOaep2048Sha1 => 0,
+            KeyTransportAlgorithm::RsaOaep2048Sha256 => 1,
+            KeyTransportAlgorithm::RsaOaep2048Sha384 => 2,
+            KeyTransportAlgorithm::RsaOaep2048Sha512 => 3,
+            KeyTransportAlgorithm::RsaOaep3072Sha1 => 4,
+            KeyTransportAlgorithm::RsaOaep3072Sha256 => 5,
+            KeyTransportAlgorithm::RsaOaep3072Sha384 => 6,
+            KeyTransportAlgorithm::RsaOaep3072Sha512 => 7,
+            KeyTransportAlgorithm::RsaOaep4096Sha1 => 8,
+            KeyTransportAlgorithm::RsaOaep4096Sha256 => 9,
+            KeyTransportAlgorithm::RsaOaep4096Sha384 => 10,
+            KeyTransportAlgorithm::RsaOaep4096Sha512 => 11,
+        }
+    }
+
+    /// The algorithm's stable configuration name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            KeyTransportAlgorithm::RsaOaep2048Sha1 => "rsa-oaep-2048-sha1",
+            KeyTransportAlgorithm::RsaOaep2048Sha256 => "rsa-oaep-2048-sha256",
+            KeyTransportAlgorithm::RsaOaep2048Sha384 => "rsa-oaep-2048-sha384",
+            KeyTransportAlgorithm::RsaOaep2048Sha512 => "rsa-oaep-2048-sha512",
+            KeyTransportAlgorithm::RsaOaep3072Sha1 => "rsa-oaep-3072-sha1",
+            KeyTransportAlgorithm::RsaOaep3072Sha256 => "rsa-oaep-3072-sha256",
+            KeyTransportAlgorithm::RsaOaep3072Sha384 => "rsa-oaep-3072-sha384",
+            KeyTransportAlgorithm::RsaOaep3072Sha512 => "rsa-oaep-3072-sha512",
+            KeyTransportAlgorithm::RsaOaep4096Sha1 => "rsa-oaep-4096-sha1",
+            KeyTransportAlgorithm::RsaOaep4096Sha256 => "rsa-oaep-4096-sha256",
+            KeyTransportAlgorithm::RsaOaep4096Sha384 => "rsa-oaep-4096-sha384",
+            KeyTransportAlgorithm::RsaOaep4096Sha512 => "rsa-oaep-4096-sha512",
+        }
+    }
+
+    /// The RSA modulus size in bits.
+    pub const fn modulus_bits(self) -> usize {
+        match self {
+            KeyTransportAlgorithm::RsaOaep2048Sha1
+            | KeyTransportAlgorithm::RsaOaep2048Sha256
+            | KeyTransportAlgorithm::RsaOaep2048Sha384
+            | KeyTransportAlgorithm::RsaOaep2048Sha512 => 2048,
+            KeyTransportAlgorithm::RsaOaep3072Sha1
+            | KeyTransportAlgorithm::RsaOaep3072Sha256
+            | KeyTransportAlgorithm::RsaOaep3072Sha384
+            | KeyTransportAlgorithm::RsaOaep3072Sha512 => 3072,
+            KeyTransportAlgorithm::RsaOaep4096Sha1
+            | KeyTransportAlgorithm::RsaOaep4096Sha256
+            | KeyTransportAlgorithm::RsaOaep4096Sha384
+            | KeyTransportAlgorithm::RsaOaep4096Sha512 => 4096,
+        }
+    }
+
+    /// The name of the hash OAEP and its MGF1 use: `"sha1"`, `"sha256"`, `"sha384"` or `"sha512"`.
+    pub const fn hash(self) -> &'static str {
+        match self {
+            KeyTransportAlgorithm::RsaOaep2048Sha1
+            | KeyTransportAlgorithm::RsaOaep3072Sha1
+            | KeyTransportAlgorithm::RsaOaep4096Sha1 => "sha1",
+            KeyTransportAlgorithm::RsaOaep2048Sha256
+            | KeyTransportAlgorithm::RsaOaep3072Sha256
+            | KeyTransportAlgorithm::RsaOaep4096Sha256 => "sha256",
+            KeyTransportAlgorithm::RsaOaep2048Sha384
+            | KeyTransportAlgorithm::RsaOaep3072Sha384
+            | KeyTransportAlgorithm::RsaOaep4096Sha384 => "sha384",
+            KeyTransportAlgorithm::RsaOaep2048Sha512
+            | KeyTransportAlgorithm::RsaOaep3072Sha512
+            | KeyTransportAlgorithm::RsaOaep4096Sha512 => "sha512",
+        }
+    }
+
+    /// The ciphertext length in bytes: the modulus length.
+    pub const fn ciphertext_len(self) -> usize {
+        self.modulus_bits() / 8
+    }
+
+    /// The longest plaintext in bytes: the modulus length less twice the hash length and 2
+    /// (RFC 8017 §7.1.1).
+    pub const fn max_plaintext_len(self) -> usize {
+        let hash_len = match self {
+            KeyTransportAlgorithm::RsaOaep2048Sha1
+            | KeyTransportAlgorithm::RsaOaep3072Sha1
+            | KeyTransportAlgorithm::RsaOaep4096Sha1 => 20,
+            KeyTransportAlgorithm::RsaOaep2048Sha256
+            | KeyTransportAlgorithm::RsaOaep3072Sha256
+            | KeyTransportAlgorithm::RsaOaep4096Sha256 => 32,
+            KeyTransportAlgorithm::RsaOaep2048Sha384
+            | KeyTransportAlgorithm::RsaOaep3072Sha384
+            | KeyTransportAlgorithm::RsaOaep4096Sha384 => 48,
+            KeyTransportAlgorithm::RsaOaep2048Sha512
+            | KeyTransportAlgorithm::RsaOaep3072Sha512
+            | KeyTransportAlgorithm::RsaOaep4096Sha512 => 64,
+        };
+        self.ciphertext_len() - 2 * hash_len - 2
+    }
+}
+
+impl FromStr for KeyTransportAlgorithm {
+    type Err = ParseAlgorithmError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        KeyTransportAlgorithm::ALL
+            .iter()
+            .copied()
+            .find(|a| a.as_str() == s)
+            .ok_or_else(|| ParseAlgorithmError(s.to_string()))
+    }
+}
+
+impl fmt::Display for KeyTransportAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// An authenticated-encryption algorithm outside TLS (RFC 5116), with a 96-bit nonce and a 128-bit
 /// tag. TLS record protection is [`CipherSuite`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -977,6 +1146,8 @@ pub enum Algorithm {
     KemDerive(KemAlgorithm),
     /// A key-encapsulation algorithm whose shared key is used directly as an AEAD key.
     KemDirect(KemAlgorithm),
+    /// An RSA-OAEP key-transport algorithm outside TLS.
+    KeyTransport(KeyTransportAlgorithm),
 }
 
 impl Algorithm {
@@ -1056,6 +1227,12 @@ impl Algorithm {
         v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::Kem));
         v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::KemDerive));
         v.extend(KemAlgorithm::ALL.iter().copied().map(Algorithm::KemDirect));
+        v.extend(
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(Algorithm::KeyTransport),
+        );
         v
     }
 }
@@ -1332,14 +1509,15 @@ mod tests {
             + KdfAlgorithm::ALL.len()
             + KeyAgreementAlgorithm::ALL.len()
             + AeadAlgorithm::ALL.len()
-            + 3 * KemAlgorithm::ALL.len();
+            + 3 * KemAlgorithm::ALL.len()
+            + KeyTransportAlgorithm::ALL.len();
         assert_eq!(all.len(), expected);
-        assert_eq!(expected, 12 + 11 + 7 + 9 + 6 + 2 + 3 + 6 + 4 + 3 + 9);
+        assert_eq!(expected, 12 + 11 + 7 + 9 + 6 + 2 + 3 + 6 + 4 + 3 + 9 + 12);
         for (i, a) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(a), "{a:?} twice");
         }
         assert_eq!(
-            all[all.len() - 25..all.len() - 22],
+            all[all.len() - 37..all.len() - 34],
             MacAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1347,7 +1525,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 22..all.len() - 16],
+            all[all.len() - 34..all.len() - 28],
             KdfAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1355,7 +1533,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 16..all.len() - 12],
+            all[all.len() - 28..all.len() - 24],
             KeyAgreementAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1363,7 +1541,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            all[all.len() - 12..all.len() - 9],
+            all[all.len() - 24..all.len() - 21],
             AeadAlgorithm::ALL
                 .iter()
                 .copied()
@@ -1379,7 +1557,129 @@ mod tests {
         tail.extend(kems.map(Algorithm::Kem));
         tail.extend(kems.map(Algorithm::KemDerive));
         tail.extend(kems.map(Algorithm::KemDirect));
-        assert_eq!(all[all.len() - 9..], tail);
+        assert_eq!(all[all.len() - 21..all.len() - 12], tail);
+        assert_eq!(
+            all[all.len() - 12..],
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(Algorithm::KeyTransport)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn key_transport_names_round_trip() {
+        assert_eq!(
+            KeyTransportAlgorithm::RsaOaep3072Sha384.as_str(),
+            "rsa-oaep-3072-sha384"
+        );
+        assert_eq!(
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(KeyTransportAlgorithm::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "rsa-oaep-2048-sha1",
+                "rsa-oaep-2048-sha256",
+                "rsa-oaep-2048-sha384",
+                "rsa-oaep-2048-sha512",
+                "rsa-oaep-3072-sha1",
+                "rsa-oaep-3072-sha256",
+                "rsa-oaep-3072-sha384",
+                "rsa-oaep-3072-sha512",
+                "rsa-oaep-4096-sha1",
+                "rsa-oaep-4096-sha256",
+                "rsa-oaep-4096-sha384",
+                "rsa-oaep-4096-sha512",
+            ]
+        );
+        for &a in KeyTransportAlgorithm::ALL {
+            assert_eq!(a.as_str().parse::<KeyTransportAlgorithm>(), Ok(a));
+            assert_eq!(a.to_string(), a.as_str());
+        }
+        for bad in [
+            "",
+            "rsa-oaep",
+            "rsa-oaep-2048",
+            "RSA-OAEP-2048-SHA256",
+            "rsa-oaep-2048-sha256 ",
+            "rsa-oaep-1024-sha256",
+            "rsa-oaep-2048-sha224",
+            "rsa-oaep-2048-sha3-256",
+            "rsa-2048-sha256",
+        ] {
+            assert_eq!(
+                bad.parse::<KeyTransportAlgorithm>(),
+                Err(ParseAlgorithmError(bad.to_string())),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn key_transport_algorithm_all_lists_every_variant_in_ordinal_order() {
+        assert_eq!(KeyTransportAlgorithm::ALL.len(), 12);
+        assert_eq!(
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .copied()
+                .map(KeyTransportAlgorithm::ordinal)
+                .collect::<Vec<_>>(),
+            std::array::from_fn::<usize, 12, _>(|i| i)
+        );
+    }
+
+    #[test]
+    fn key_transport_modulus_and_hash_cover_the_grid() {
+        use KeyTransportAlgorithm as K;
+        assert_eq!(
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .map(|a| (a.modulus_bits(), a.hash()))
+                .collect::<Vec<_>>(),
+            [
+                (2048, "sha1"),
+                (2048, "sha256"),
+                (2048, "sha384"),
+                (2048, "sha512"),
+                (3072, "sha1"),
+                (3072, "sha256"),
+                (3072, "sha384"),
+                (3072, "sha512"),
+                (4096, "sha1"),
+                (4096, "sha256"),
+                (4096, "sha384"),
+                (4096, "sha512"),
+            ]
+        );
+        assert_eq!(K::RsaOaep2048Sha1.modulus_bits(), 2048);
+        assert_eq!(K::RsaOaep4096Sha512.hash(), "sha512");
+    }
+
+    #[test]
+    fn key_transport_lengths_follow_rfc_8017() {
+        assert_eq!(
+            KeyTransportAlgorithm::ALL
+                .iter()
+                .map(|a| (a.ciphertext_len(), a.max_plaintext_len()))
+                .collect::<Vec<_>>(),
+            [
+                (256, 214),
+                (256, 190),
+                (256, 158),
+                (256, 126),
+                (384, 342),
+                (384, 318),
+                (384, 286),
+                (384, 254),
+                (512, 470),
+                (512, 446),
+                (512, 414),
+                (512, 382),
+            ]
+        );
     }
 
     #[test]

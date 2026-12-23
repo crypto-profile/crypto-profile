@@ -513,7 +513,7 @@ fn checked_public_key(a: S, k: Kind, public_key: &[u8]) -> Result<(), CryptoErro
     }
 }
 
-fn rsa_public_key_is(public_key: &[u8], bits: u32) -> bool {
+pub(crate) fn rsa_public_key_is(public_key: &[u8], bits: u32) -> bool {
     sig::RsaParameters::public_modulus_len(public_key) == Ok(bits)
         && sig::RsaSubjectPublicKey::from_der(public_key)
             .is_ok_and(|k| k.exponent().big_endian_without_leading_zero() == RSA_EXPONENT)
@@ -550,7 +550,7 @@ pub fn verify(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Options, Profile, admit};
     use crypto_profile::SignatureAlgorithm as S;
@@ -773,7 +773,7 @@ mod tests {
     }
 
     // RSA-2048 PKCS#8 keys with public exponents 3 and 65539, from `openssl genpkey` and `pkcs8 -topk8` 3.5.8.
-    const RSA_E3: &str = concat!(
+    pub(crate) const RSA_E3: &str = concat!(
         "308204be020100300d06092a864886f70d0101010500048204a8308204a40201000282010100d8fd53e136ac55625f59",
         "01573012c46ab1041c572526176fc86f22c516f1501193dd5187926c1d4f9fc8a60f8bba31fe73eb1c0e83e53dc6088a",
         "4650f7e487688f46838d4cf4acf9fff440a5a47fa11e078034949f886c24c852c0e52b0d81adfe779dcb4a0e35906d58",
@@ -802,7 +802,7 @@ mod tests {
         "8be91d0ecd2769bb4330dfa6cafa60cad481",
     );
 
-    const RSA_E65539: &str = concat!(
+    pub(crate) const RSA_E65539: &str = concat!(
         "308204be020100300d06092a864886f70d0101010500048204a8308204a40201000282010100b52d51527c746c489580",
         "d3bb6e2b7cda4e8b1da14f36f44e6107fb8d9a222a1a8adea360ba95b92bb037a87bc773156f4c815c6cb0f10f3c9ff5",
         "6ce965e55cf2d8a9ea33a704d6fd54e96a92c7c5229f53e1fb3ab3d24a99837c2fabeae43cde7c1b2d0cb444b274c36e",
@@ -831,7 +831,7 @@ mod tests {
         "231b1c1aa55290ba5b4e4d80e3253cc8525a",
     );
 
-    fn der(h: &str) -> Vec<u8> {
+    pub(crate) fn der(h: &str) -> Vec<u8> {
         hex::decode(h).unwrap()
     }
 
@@ -876,7 +876,7 @@ mod tests {
     }
 
     // RSA PKCS#8 keys, e = 65537, one bit either side of each size but 2,047 (aws-lc refuses it); `openssl prime` 3.5.8 primes, Python `cryptography` 43.0.0.
-    const RSA_2049: &str = concat!(
+    pub(crate) const RSA_2049: &str = concat!(
         "308204c0020100300d06092a864886f70d0101010500048204aa308204a6020100028201010166bea20f552b342a1c93",
         "7118e82819370e5f63f41ee0ea6fa29f7f4eb8aeea3ea917475fb6ed74685028eb5e15cf8a6479ca06f0a34d7cc87485",
         "6d245ed0086d8fa7ed83721e765aa18073450b265bec22ff087b980677a1577f3f5a037cb4c42ecf029a5ea0dcebe4aa",
@@ -905,7 +905,7 @@ mod tests {
         "c4e0e082aa4a92894bd03947ee6b156f067312bc",
     );
 
-    const RSA_3071: &str = concat!(
+    pub(crate) const RSA_3071: &str = concat!(
         "308206fc020100300d06092a864886f70d0101010500048206e6308206e2020100028201805f275c1e26e94fa55d1d14",
         "db6d55046af96feea3839bd44e4f453e2412bf92a89f2609b403c59d7d852203474542b53a97c9f658d73b896ef1d62e",
         "d5362cbce61fc428ff833a402a104139292c7327220956294c72f78c1a53b029287bb20f1b52d0cdcda86b007a0b71d3",
@@ -946,7 +946,7 @@ mod tests {
         "8bc211fbf19df6fa5c4a235052c84eba",
     );
 
-    const RSA_3073: &str = concat!(
+    pub(crate) const RSA_3073: &str = concat!(
         "308206fe020100300d06092a864886f70d0101010500048206e8308206e402010002820181018622f8492f06d76ad687",
         "0c118266032c4a806e78e9714904163a0c0d460a7843628477a7852c0f74af406baa24e28902f39c12dd533a97417296",
         "9a9c38329bf0a3d4b82de4aae91dac58d06dcf871f93998f1c7574780d50c701c363b6aa8e3e484e3d5b71891725b58e",
@@ -987,7 +987,7 @@ mod tests {
         "926793d88b3e545781ad72c184c9d7e4e179",
     );
 
-    const RSA_4095: &str = concat!(
+    pub(crate) const RSA_4095: &str = concat!(
         "30820940020100300d06092a864886f70d01010105000482092a308209260201000282020054e85ca8475f3eb9f46bfb",
         "2cb453ca89583d1d934cb1b09970b57c4a8f47a44f3a479062b32d57afe800e19ccc8de3c81444deb234bedbf7508c34",
         "943434a721b0548d111b088fc04aa078380d306f9492d3ea7b0e30faccf78326b2260c16c556cab98ea75527a28f09a2",
@@ -1040,7 +1040,7 @@ mod tests {
         "78375ba031ae79c1c3502b2417962061085b6d3d",
     );
 
-    const RSA_4097: &str = concat!(
+    pub(crate) const RSA_4097: &str = concat!(
         "30820942020100300d06092a864886f70d01010105000482092c308209280201000282020101aa99b3e6ee69e4c0877a",
         "d499e358f9bad61a4d7a42a4a5b9e1d07ac0a9fa65303f580419ec1df512dfa65232f6d5235b8f44a5c92fca3dbc7d71",
         "96f17ed82a747bc3b92ebc602a609caafefbf46956b2d05209ab35282f28cca0e7a016055fdff886efd09946d59272a2",

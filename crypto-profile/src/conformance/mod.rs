@@ -7,6 +7,7 @@ pub mod golden;
 mod hash_tests;
 mod kem_tests;
 mod key_agreement_tests;
+mod key_transport_tests;
 mod peer_certificate_tests;
 mod peer_identity_tests;
 mod profile_tests;
@@ -131,6 +132,55 @@ pub fn __wycheproof_aead_cases(
                 msg: d(&t["msg"]),
                 ct_tag,
                 result: t["result"].as_str().unwrap_or_default().to_string(),
+                tc_id: t["tcId"].as_u64().unwrap_or_default(),
+            });
+        }
+    }
+    out
+}
+
+/// One Wycheproof RSA-OAEP decryption test, with its group's key and parameters.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OaepCase {
+    /// The modulus size in bits.
+    pub key_bits: u64,
+    /// The OAEP hash, such as `SHA-256`.
+    pub sha: String,
+    /// The MGF1 hash.
+    pub mgf_sha: String,
+    /// The PKCS#8 private key.
+    pub pkcs8: Vec<u8>,
+    /// The expected plaintext.
+    pub msg: Vec<u8>,
+    /// The ciphertext.
+    pub ct: Vec<u8>,
+    /// The OAEP label.
+    pub label: Vec<u8>,
+    /// `valid`, `invalid` or `acceptable`.
+    pub result: String,
+    /// The Wycheproof test-case id.
+    pub tc_id: u64,
+}
+
+/// Every case of a Wycheproof RSA-OAEP decryption file.
+#[doc(hidden)]
+pub fn __wycheproof_oaep_cases(file: &str) -> Vec<OaepCase> {
+    let v: serde_json::Value = serde_json::from_str(file).unwrap_or_default();
+    let d = |x: &serde_json::Value| hex::decode(x.as_str().unwrap_or_default()).unwrap_or_default();
+    let s = |x: &serde_json::Value| x.as_str().unwrap_or_default().to_string();
+    let mut out = Vec::new();
+    for g in v["testGroups"].as_array().into_iter().flatten() {
+        for t in g["tests"].as_array().into_iter().flatten() {
+            out.push(OaepCase {
+                key_bits: g["keySize"].as_u64().unwrap_or_default(),
+                sha: s(&g["sha"]),
+                mgf_sha: s(&g["mgfSha"]),
+                pkcs8: d(&g["privateKeyPkcs8"]),
+                msg: d(&t["msg"]),
+                ct: d(&t["ct"]),
+                label: d(&t["label"]),
+                result: s(&t["result"]),
                 tc_id: t["tcId"].as_u64().unwrap_or_default(),
             });
         }
@@ -487,6 +537,28 @@ mod tests {
     }
 
     #[test]
+    fn oaep_cases_carry_their_group_key_and_parameters() {
+        let file = r#"{"testGroups":[
+            {"keySize":2048,"sha":"SHA-256","mgfSha":"SHA-1","privateKeyPkcs8":"3082","tests":[
+                {"tcId":7,"msg":"01","ct":"02","label":"03","result":"invalid"}]}
+        ]}"#;
+        assert_eq!(
+            __wycheproof_oaep_cases(file),
+            vec![OaepCase {
+                key_bits: 2048,
+                sha: "SHA-256".to_string(),
+                mgf_sha: "SHA-1".to_string(),
+                pkcs8: vec![0x30, 0x82],
+                msg: vec![1],
+                ct: vec![2],
+                label: vec![3],
+                result: "invalid".to_string(),
+                tc_id: 7,
+            }]
+        );
+    }
+
+    #[test]
     fn aead_cases_keep_only_the_named_sizes() {
         let file = r#"{"testGroups":[
             {"keySize":128,"ivSize":96,"tagSize":128,"tests":[{"tcId":1,"key":"00","iv":"00","aad":"","msg":"","ct":"","tag":"00","result":"valid"}]},
@@ -795,6 +867,32 @@ pub mod vectors {
         include_str!("vectors/rsa_pss_4096_sha384_mgf1_48_test.json");
     /// Wycheproof RSASSA-PSS, 2048-bit, one signature for each hash, MGF1 hash and salt length.
     pub const RSA_PSS_MISC: &str = include_str!("vectors/rsa_pss_misc_test.json");
+    /// Wycheproof RSA-OAEP, 2048-bit, SHA-1, MGF1 with SHA-1.
+    pub const RSA_OAEP_2048_SHA1: &str =
+        include_str!("vectors/rsa_oaep_2048_sha1_mgf1sha1_test.json");
+    /// Wycheproof RSA-OAEP, 2048-bit, SHA-256, MGF1 with SHA-256.
+    pub const RSA_OAEP_2048_SHA256: &str =
+        include_str!("vectors/rsa_oaep_2048_sha256_mgf1sha256_test.json");
+    /// Wycheproof RSA-OAEP, 2048-bit, SHA-384, MGF1 with SHA-384.
+    pub const RSA_OAEP_2048_SHA384: &str =
+        include_str!("vectors/rsa_oaep_2048_sha384_mgf1sha384_test.json");
+    /// Wycheproof RSA-OAEP, 2048-bit, SHA-512, MGF1 with SHA-512.
+    pub const RSA_OAEP_2048_SHA512: &str =
+        include_str!("vectors/rsa_oaep_2048_sha512_mgf1sha512_test.json");
+    /// Wycheproof RSA-OAEP, 3072-bit, SHA-256, MGF1 with SHA-256.
+    pub const RSA_OAEP_3072_SHA256: &str =
+        include_str!("vectors/rsa_oaep_3072_sha256_mgf1sha256_test.json");
+    /// Wycheproof RSA-OAEP, 3072-bit, SHA-512, MGF1 with SHA-512.
+    pub const RSA_OAEP_3072_SHA512: &str =
+        include_str!("vectors/rsa_oaep_3072_sha512_mgf1sha512_test.json");
+    /// Wycheproof RSA-OAEP, 4096-bit, SHA-256, MGF1 with SHA-256.
+    pub const RSA_OAEP_4096_SHA256: &str =
+        include_str!("vectors/rsa_oaep_4096_sha256_mgf1sha256_test.json");
+    /// Wycheproof RSA-OAEP, 4096-bit, SHA-512, MGF1 with SHA-512.
+    pub const RSA_OAEP_4096_SHA512: &str =
+        include_str!("vectors/rsa_oaep_4096_sha512_mgf1sha512_test.json");
+    /// Wycheproof RSA-OAEP, valid vectors for every hash and MGF1 hash at many modulus sizes.
+    pub const RSA_OAEP_MISC: &str = include_str!("vectors/rsa_oaep_misc_test.json");
     /// Wycheproof ML-DSA-87 verification.
     pub const ML_DSA_87: &str = include_str!("vectors/mldsa_87_verify_test.json");
     /// Wycheproof AES-GCM.
@@ -1432,6 +1530,29 @@ macro_rules! conformance_tests {
         }
 
         #[test]
+        fn conformance_key_transport_refusal_matrix() {
+            for &(p, off, on) in $crate::conformance::golden::KEY_TRANSPORT_GOLDEN {
+                for (unclassified, admitted) in [(false, off), (true, on)] {
+                    let mut o = Options::default();
+                    o.cnsa1_unclassified_nss = unclassified;
+                    let a = admit(p, o);
+                    assert_eq!(a.key_transports(), admitted, "{p} {o}");
+                    for &k in KeyTransportAlgorithm::ALL {
+                        let want = if admitted.contains(&k) {
+                            Ok(())
+                        } else {
+                            Err(CryptoError::NotInProfile {
+                                profile: p,
+                                algorithm: Algorithm::KeyTransport(k),
+                            })
+                        };
+                        assert_eq!(a.admit_key_transport(k), want, "{p} {o} {k:?}");
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn conformance_hash_refusal_matrix() {
             for &(p, off, on) in $crate::conformance::golden::HASH_GOLDEN {
                 for (unclassified, admitted) in [(false, off), (true, on)] {
@@ -1999,9 +2120,50 @@ macro_rules! conformance_tests {
                         let opened = opener.open_in_place(&nonce, b"", &mut buf).unwrap();
                         assert_eq!(opened, b"capability", "{a:?}");
                     }
+                    Algorithm::KeyTransport(k) => {
+                        assert!(cap.available, "{a:?}");
+                        let unrestricted = admit(Profile::Unrestricted, Options::default());
+                        assert_eq!(unrestricted.admit_key_transport(k), Ok(()), "{a:?}");
+                        let (sk, pk) = oaep_keys(&unrestricted, k);
+                        let ct = key_transport::encrypt(&unrestricted, &pk, b"capability")
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        let pt = key_transport::decrypt(&unrestricted, &sk, &ct)
+                            .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+                        assert_eq!(&**pt, b"capability", "{a:?}");
+                    }
                     _ => panic!("{a:?}: no capability check for this family"),
                 }
             }
+        }
+
+        fn oaep_keys(
+            unrestricted: &Admitted,
+            k: KeyTransportAlgorithm,
+        ) -> (key_transport::PrivateKey, key_transport::PublicKey) {
+            static KEYS: std::sync::OnceLock<Vec<(usize, zeroize::Zeroizing<Vec<u8>>, Vec<u8>)>> =
+                std::sync::OnceLock::new();
+            let keys = KEYS.get_or_init(|| {
+                [
+                    (2048, SignatureAlgorithm::Rsa2048Sha384),
+                    (3072, SignatureAlgorithm::Rsa3072Sha384),
+                    (4096, SignatureAlgorithm::Rsa4096Sha384),
+                ]
+                .into_iter()
+                .map(|(bits, s)| {
+                    let pair = signature::KeyPair::generate(unrestricted, s).unwrap();
+                    (
+                        bits,
+                        pair.to_pkcs8_der().unwrap(),
+                        pair.public_key().to_vec(),
+                    )
+                })
+                .collect()
+            });
+            let (_, pkcs8, raw) = keys.iter().find(|(b, ..)| *b == k.modulus_bits()).unwrap();
+            (
+                key_transport::PrivateKey::from_pkcs8_der(unrestricted, k, pkcs8).unwrap(),
+                key_transport::PublicKey::from_rsa_public_key(unrestricted, k, raw).unwrap(),
+            )
         }
 
         fn sign_and_verify(s: SignatureAlgorithm) -> Result<(), CryptoError> {
@@ -2123,6 +2285,10 @@ macro_rules! conformance_tests {
 
         mod conformance_aead {
             $crate::__conformance_aead_tests!($b);
+        }
+
+        mod conformance_key_transport {
+            $crate::__conformance_key_transport_tests!($b);
         }
 
         mod conformance_kem {

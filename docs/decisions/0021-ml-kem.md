@@ -52,7 +52,7 @@ The module probe, run with the crate's checks bypassed (the commit that added `k
 | `KemDerive(*)` | `Unverified`: the SSP table names no user of the shared secret | `Approved`: the SSP table names HKDF and KDA OneStep (#5596 p. 49, #5595 p. 59) |
 | `KemDirect(*)` | `Unverified` | `Unverified`: the SSP table names KDF users only |
 
-Pages are in [profiles](../profiles.md), section 6. Over 72 cells the totals are 55 `Approved`, 10 `NotApproved` and 7 `Unverified` on 4.x, 50, 12 and 10 on 3.x dynamic, and 48, 14 and 10 on 3.x static. `assert_admitted_approved` walks `Kem`, `KemDerive` and `KemDirect` only when the caller names them, so a caller is never refused for an exit it does not use.
+Pages are in [profiles](../profiles.md), section 6. Over 72 cells the totals are 55 `Approved`, 10 `NotApproved` and 7 `Unverified` on 4.x, 50, 12 and 10 on 3.x dynamic, and 48, 14 and 10 on 3.x static. *(Amended 2026-12-22, #35: with the twelve RSA-OAEP cells, [decision 0022](0022-rsa-oaep.md), the cells total 84, with 22, 24 and 26 `NotApproved`.)* `assert_admitted_approved` walks `Kem`, `KemDerive` and `KemDirect` only when the caller names them, so a caller is never refused for an exit it does not use.
 
 **Handling.** `Condition::KemEphemeralSingleUse`, on 4.x only, for the `Kem` cells: SP 800-227 RS6, an ephemeral key pair is used for one key establishment and destroyed (#5596 §2.7, p. 23; #5595 §2.7, p. 31). `EphemeralDecapsulationKey::decapsulate(self)` consumes the key, and a `compile_fail,E0382` doc test pins it (decision 0020 §7). The 3.x policies list no such condition.
 

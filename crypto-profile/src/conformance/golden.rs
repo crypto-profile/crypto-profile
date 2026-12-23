@@ -4,8 +4,8 @@
 //! resolved profile.
 use crate::{
     AeadAlgorithm, Algorithm, CryptoError, Family, HashAlgorithm, KdfAlgorithm, KemAlgorithm,
-    KeyAgreementAlgorithm, MacAlgorithm, Module, ModuleLine, Options, Profile, SignatureAlgorithm,
-    TlsSignatureScheme,
+    KeyAgreementAlgorithm, KeyTransportAlgorithm, MacAlgorithm, Module, ModuleLine, Options,
+    Profile, SignatureAlgorithm, TlsSignatureScheme,
 };
 
 /// One profile's lists, with or without the option.
@@ -466,6 +466,34 @@ pub const KEM_DIRECT_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
     ]
 };
 
+/// Each profile's RSA-OAEP key-transport variants with the `cnsa1_unclassified_nss` option off and
+/// on, in preference order. Every cell is available on every module line, so these hold on each
+/// one.
+#[doc(hidden)]
+pub const KEY_TRANSPORT_GOLDEN: &[(Profile, &[KeyTransportAlgorithm], &[KeyTransportAlgorithm])] =
+    &{
+        use KeyTransportAlgorithm::{
+            RsaOaep2048Sha1 as A1, RsaOaep2048Sha256 as A256, RsaOaep2048Sha384 as A384,
+            RsaOaep2048Sha512 as A512, RsaOaep3072Sha1 as B1, RsaOaep3072Sha256 as B256,
+            RsaOaep3072Sha384 as B384, RsaOaep3072Sha512 as B512, RsaOaep4096Sha1 as C1,
+            RsaOaep4096Sha256 as C256, RsaOaep4096Sha384 as C384, RsaOaep4096Sha512 as C512,
+        };
+        const ALL: &[KeyTransportAlgorithm] = &[
+            C512, C384, C256, C1, B512, B384, B256, B1, A512, A384, A256, A1,
+        ];
+        const PREFERRED: &[KeyTransportAlgorithm] = &[C384, C512, C256, B384, B512, B256];
+        const BSI: &[KeyTransportAlgorithm] = &[C512, C384, C256, B512, B384, B256];
+        [
+            (Profile::Unrestricted, ALL, ALL),
+            (Profile::Preferred, PREFERRED, PREFERRED),
+            (Profile::Cnsa2, &[], &[]),
+            (Profile::Cnsa1, &[C384, B384], &[C384, B384, A384]),
+            (Profile::Bsi, BSI, BSI),
+            (Profile::Fips1403, ALL, ALL),
+            (Profile::Fips1402, ALL, ALL),
+        ]
+    };
+
 /// Each profile's hashes with the `cnsa1_unclassified_nss` option off and on, in preference
 /// order. Every hash cell is available on every module line, so these hold on each one.
 #[doc(hidden)]
@@ -748,6 +776,53 @@ mod tests {
         for (&(p, kems), &(q, direct)) in KEM_GOLDEN.iter().zip(KEM_DIRECT_GOLDEN) {
             assert_eq!(p, q);
             assert!(direct.iter().all(|a| kems.contains(a)), "{p}");
+        }
+    }
+
+    #[test]
+    fn select_admitted_agrees_with_the_key_transport_golden_rows_on_every_module() {
+        assert_eq!(KEY_TRANSPORT_GOLDEN.len(), Profile::ALL.len());
+        for (i, p) in Profile::ALL.iter().copied().enumerate() {
+            assert_eq!(KEY_TRANSPORT_GOLDEN[i].0, p);
+        }
+        for m in [M3S, M3D, M4S, M4D] {
+            for &(p, off, on) in KEY_TRANSPORT_GOLDEN {
+                for (unclassified, want) in [(false, off), (true, on)] {
+                    let o = Options {
+                        cnsa1_unclassified_nss: unclassified,
+                        ..Options::default()
+                    };
+                    let s = crate::profile::select_admitted(p, o, m);
+                    assert_eq!(s.key_transports, want, "{m:?} {p} {unclassified}");
+                    assert_eq!(
+                        s.excluded,
+                        admitted_excluded(m, p),
+                        "{m:?} {p} {unclassified}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cnsa1_unclassified_nss_adds_exactly_rsa_oaep_2048_sha384() {
+        let on = Options {
+            cnsa1_unclassified_nss: true,
+            ..Options::default()
+        };
+        for &p in Profile::ALL {
+            for m in [M3S, M4S] {
+                let mut want =
+                    crate::profile::select_admitted(p, Options::default(), m).key_transports;
+                if p == Profile::Cnsa1 {
+                    want.push(KeyTransportAlgorithm::RsaOaep2048Sha384);
+                }
+                assert_eq!(
+                    crate::profile::select_admitted(p, on, m).key_transports,
+                    want,
+                    "{p} {m:?}"
+                );
+            }
         }
     }
 

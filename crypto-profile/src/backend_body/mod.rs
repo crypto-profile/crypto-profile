@@ -10,6 +10,7 @@ pub mod fips;
 pub mod hmac;
 pub mod kdf;
 pub mod kem;
+pub mod key_transport;
 pub mod peer_certificates;
 mod pkcs8;
 mod profiles;

@@ -2,8 +2,8 @@
 use crate::tls::{CertificateKey, Policy, load_private_key};
 use crate::{
     AeadAlgorithm, Algorithm, Approval, CryptoError, Family, HashAlgorithm, KdfAlgorithm,
-    KemAlgorithm, KeyAgreementAlgorithm, MacAlgorithm, Options, Profile, SignatureAlgorithm,
-    TlsError,
+    KemAlgorithm, KeyAgreementAlgorithm, KeyTransportAlgorithm, MacAlgorithm, Options, Profile,
+    SignatureAlgorithm, TlsError,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
@@ -169,6 +169,7 @@ pub struct Admitted {
     signatures: Vec<SignatureAlgorithm>,
     kems: Vec<KemAlgorithm>,
     kem_direct: Vec<KemAlgorithm>,
+    key_transports: Vec<KeyTransportAlgorithm>,
     excluded: Vec<Algorithm>,
 }
 
@@ -187,6 +188,7 @@ pub fn admit(profile: Profile, options: Options) -> Admitted {
         signatures: s.signatures,
         kems: s.kems,
         kem_direct: s.kem_direct,
+        key_transports: s.key_transports,
         excluded: s.excluded,
     }
 }
@@ -242,6 +244,11 @@ impl Admitted {
         &self.kem_direct
     }
 
+    /// The RSA-OAEP key-transport variants the profile admits, in preference order.
+    pub fn key_transports(&self) -> &[KeyTransportAlgorithm] {
+        &self.key_transports
+    }
+
     /// Entries unavailable on the module line, in family and preference order.
     pub fn excluded(&self) -> &[Algorithm] {
         &self.excluded
@@ -295,6 +302,12 @@ impl Admitted {
         self.admit_one(self.kem_direct.contains(&k), Algorithm::KemDirect(k))
     }
 
+    /// Refuses an RSA-OAEP key-transport variant the profile does not admit, and one the module
+    /// line lacks with `CryptoError::Unavailable`.
+    pub fn admit_key_transport(&self, k: KeyTransportAlgorithm) -> Result<(), CryptoError> {
+        self.admit_one(self.key_transports.contains(&k), Algorithm::KeyTransport(k))
+    }
+
     fn cells(&self, family: Family) -> Result<Vec<Algorithm>, CryptoError> {
         match family {
             Family::Mac => Ok(self.macs.iter().map(|m| Algorithm::Mac(*m)).collect()),
@@ -318,6 +331,11 @@ impl Admitted {
                 .iter()
                 .map(|k| Algorithm::KemDirect(*k))
                 .collect()),
+            Family::KeyTransport => Ok(self
+                .key_transports
+                .iter()
+                .map(|k| Algorithm::KeyTransport(*k))
+                .collect()),
             _ => Err(CryptoError::FamilyNotAdmitted(family)),
         }
     }
@@ -337,6 +355,8 @@ impl Admitted {
             .retain(|k| Algorithm::Kem(*k) != algorithm && Algorithm::KemDerive(*k) != algorithm);
         self.kem_direct
             .retain(|k| Algorithm::KemDirect(*k) != algorithm);
+        self.key_transports
+            .retain(|k| Algorithm::KeyTransport(*k) != algorithm);
         self
     }
 
@@ -354,7 +374,7 @@ impl Admitted {
     }
 }
 
-const WALKED: [Family; 9] = [
+const WALKED: [Family; 10] = [
     Family::Mac,
     Family::Kdf,
     Family::KeyAgreement,
@@ -364,6 +384,7 @@ const WALKED: [Family; 9] = [
     Family::Kem,
     Family::KemDerive,
     Family::KemDirect,
+    Family::KeyTransport,
 ];
 
 fn admitted_approved_given(
@@ -409,10 +430,10 @@ fn admitted_approved_given(
 /// `info`, which the module does not approve (`unrestricted`); then unless every algorithm `a`
 /// admits in each named family is `Approved` for the running module. The walk, which is also the
 /// set of families it accepts, is `Family::Mac`, `Family::Kdf`, `Family::KeyAgreement`,
-/// `Family::Aead`, `Family::Hash`, `Family::Signature`, `Family::Kem`, `Family::KemDerive`, then
-/// `Family::KemDirect`; it fails on the first algorithm that is not `Approved`. Asserting nothing
-/// approves nothing: an empty `families`, or a named family `a` admits nothing in, is not a
-/// refusal. Independent of `assert_module_approves`.
+/// `Family::Aead`, `Family::Hash`, `Family::Signature`, `Family::Kem`, `Family::KemDerive`,
+/// `Family::KemDirect`, then `Family::KeyTransport`; it fails on the first algorithm that is not
+/// `Approved`. Asserting nothing approves nothing: an empty `families`, or a named family `a`
+/// admits nothing in, is not a refusal. Independent of `assert_module_approves`.
 pub fn assert_admitted_approved(a: &Admitted, families: &[Family]) -> Result<(), CryptoError> {
     admitted_approved_given(aws_lc_rs::try_fips_mode().is_ok(), a, families, |x| {
         crypto_profile::capability(crate::MODULE, x).approval
@@ -1589,7 +1610,7 @@ mod admitted_tests {
         );
     }
 
-    const NON_TLS: [Family; 9] = WALKED;
+    const NON_TLS: [Family; 10] = WALKED;
     const TLS: [Family; 5] = [
         Family::Version,
         Family::CipherSuite,
@@ -1706,6 +1727,7 @@ mod admitted_tests {
             Family::Kem,
             Family::KemDerive,
             Family::KemDirect,
+            Family::KeyTransport,
         ];
         let a = admit(Profile::Fips1403, Options::default());
         for f in every {
@@ -1826,6 +1848,67 @@ mod admitted_tests {
     }
 
     #[test]
+    fn the_key_transport_family_against_the_real_cells() {
+        for &p in Profile::ALL {
+            let a = admit(p, Options::default());
+            let want = match a.key_transports().first() {
+                None => Ok(()),
+                Some(k) => {
+                    let algorithm = Algorithm::KeyTransport(*k);
+                    Err(CryptoError::NotApproved {
+                        algorithm,
+                        approval: crypto_profile::capability(crate::MODULE, algorithm).approval,
+                    })
+                }
+            };
+            assert_eq!(
+                assert_admitted_approved(&a, &[Family::KeyTransport]),
+                want,
+                "{p}"
+            );
+        }
+        assert_eq!(
+            assert_admitted_approved(
+                &admit(Profile::Cnsa2, Options::default()),
+                &[Family::KeyTransport]
+            ),
+            Ok(())
+        );
+        let first = KeyTransportAlgorithm::RsaOaep4096Sha512;
+        assert_eq!(
+            assert_admitted_approved(
+                &admit(Profile::Fips1403, Options::default()),
+                &[Family::KeyTransport]
+            ),
+            Err(CryptoError::NotApproved {
+                algorithm: Algorithm::KeyTransport(first),
+                approval: crypto_profile::capability(crate::MODULE, Algorithm::KeyTransport(first))
+                    .approval,
+            })
+        );
+    }
+
+    #[test]
+    fn admit_key_transport_refuses_outside_the_profile() {
+        let sha1 = KeyTransportAlgorithm::RsaOaep2048Sha1;
+        for p in [Profile::Preferred, Profile::Bsi, Profile::Cnsa1] {
+            assert_eq!(
+                admit(p, Options::default()).admit_key_transport(sha1),
+                Err(CryptoError::NotInProfile {
+                    profile: p,
+                    algorithm: Algorithm::KeyTransport(sha1),
+                }),
+                "{p}"
+            );
+        }
+        let a = admit(Profile::Unrestricted, Options::default());
+        assert_eq!(a.admit_key_transport(sha1), Ok(()));
+        let without = a.without(Algorithm::KeyTransport(sha1));
+        assert!(!without.key_transports().contains(&sha1));
+        assert_eq!(without.key_transports().len(), 11);
+    }
+
+    #[test]
     fn asserting_nothing_approves_nothing() {
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
@@ -1864,6 +1947,7 @@ mod admitted_tests {
             signatures: vec![],
             kems: vec![],
             kem_direct: vec![],
+            key_transports: vec![],
             ..admit(Profile::Unrestricted, Options::default())
         };
         assert_eq!(

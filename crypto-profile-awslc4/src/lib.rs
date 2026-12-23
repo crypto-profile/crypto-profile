@@ -187,7 +187,7 @@ pub use backend_body::{
     Admitted, Resolved, admit, assert_admitted_approved, assert_module_approves, resolve,
 };
 pub use backend_body::{
-    aead, csr, digest, ecdh, fips, hmac, kdf, kem, random, sealbox, signature, tls,
+    aead, csr, digest, ecdh, fips, hmac, kdf, kem, key_transport, random, sealbox, signature, tls,
 };
 
 /// The AWS-LC FIPS module (line and linkage) this build links. Its certificate status is

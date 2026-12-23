@@ -1,7 +1,7 @@
 //! The crate's refusals.
 use crate::algorithm::{
     AeadAlgorithm, Algorithm, KdfAlgorithm, KemAlgorithm, KeyAgreementAlgorithm,
-    SignatureAlgorithm, TlsVersion,
+    KeyTransportAlgorithm, SignatureAlgorithm, TlsVersion,
 };
 use crate::capability::Approval;
 use crate::peer_certificate::PeerCertificateViolation;
@@ -40,6 +40,8 @@ pub enum Family {
     KemDerive,
     /// Key encapsulation whose shared key is used directly as an AEAD key.
     KemDirect,
+    /// Key transport, outside TLS.
+    KeyTransport,
 }
 
 /// Why a certificate signing request could not be produced.
@@ -354,6 +356,28 @@ pub enum CryptoError {
         /// The options of the `Admitted` it was used through.
         given_options: Options,
     },
+    /// An RSA public key that is not valid for the algorithm: not an RSA key, a modulus other
+    /// than the algorithm's size, an exponent other than 65537, or the module refuses it.
+    KeyTransportPublicKey {
+        /// The key-transport algorithm.
+        algorithm: KeyTransportAlgorithm,
+    },
+    /// An RSA private key that is not valid for the algorithm: not an RSA key, a modulus other
+    /// than the algorithm's size, an exponent other than 65537, or the module refuses it.
+    KeyTransportPrivateKey {
+        /// The key-transport algorithm.
+        algorithm: KeyTransportAlgorithm,
+    },
+    /// An RSA-OAEP plaintext longer than the algorithm's `max_plaintext_len()`.
+    KeyTransportPlaintextLength {
+        /// The key-transport algorithm.
+        algorithm: KeyTransportAlgorithm,
+        /// The plaintext's length in bytes.
+        bytes: usize,
+    },
+    /// An RSA-OAEP ciphertext that did not decrypt. One error covers every cause: the error
+    /// does not tell the causes apart.
+    KeyTransportDecrypt,
     /// A family `assert_admitted_approved` does not check: a TLS family, which
     /// `assert_module_approves` checks, or one this backend does not walk.
     FamilyNotAdmitted(Family),
@@ -516,6 +540,20 @@ impl fmt::Display for CryptoError {
                 f,
                 "the key was made under the {bound} profile, with {bound_options}, not the {given} profile, with {given_options}"
             ),
+            CryptoError::KeyTransportPublicKey { algorithm } => {
+                write!(f, "the {algorithm} public key was refused")
+            }
+            CryptoError::KeyTransportPrivateKey { algorithm } => {
+                write!(f, "the {algorithm} private key was refused")
+            }
+            CryptoError::KeyTransportPlaintextLength { algorithm, bytes } => write!(
+                f,
+                "a plaintext of {bytes} bytes exceeds {algorithm}'s maximum of {} bytes",
+                algorithm.max_plaintext_len()
+            ),
+            CryptoError::KeyTransportDecrypt => {
+                f.write_str("the RSA-OAEP ciphertext could not be decrypted")
+            }
             CryptoError::FamilyNotAdmitted(family) => write!(
                 f,
                 "assert_admitted_approved does not check the {family:?} family; assert_module_approves checks the TLS families"
@@ -530,8 +568,8 @@ impl std::error::Error for CryptoError {}
 mod tests {
     use super::*;
     use crate::algorithm::{
-        AeadAlgorithm, Algorithm, KdfAlgorithm, KemAlgorithm, KeyAgreementAlgorithm, KxGroup,
-        MacAlgorithm, SignatureAlgorithm, TlsSignatureScheme,
+        AeadAlgorithm, Algorithm, KdfAlgorithm, KemAlgorithm, KeyAgreementAlgorithm,
+        KeyTransportAlgorithm, KxGroup, MacAlgorithm, SignatureAlgorithm, TlsSignatureScheme,
     };
     use crate::capability::Approval;
     use crate::profile::{Options, Profile};
@@ -572,7 +610,8 @@ mod tests {
                 Family::Signature,
                 Family::Kem,
                 Family::KemDerive,
-                Family::KemDirect
+                Family::KemDirect,
+                Family::KeyTransport
             ]
             .map(|f| format!("{f:?}")),
             [
@@ -584,7 +623,8 @@ mod tests {
                 "Signature",
                 "Kem",
                 "KemDerive",
-                "KemDirect"
+                "KemDirect",
+                "KeyTransport"
             ]
         );
         assert_eq!(
@@ -617,7 +657,7 @@ mod tests {
             peer_certificates_match_profile: false,
             cnsa1_unclassified_nss: false,
         };
-        let table: [(CryptoError, &str); 24] = [
+        let table: [(CryptoError, &str); 28] = [
             (
                 CryptoError::EmptyProfile {
                     profile: Profile::Cnsa1,
@@ -753,6 +793,29 @@ mod tests {
                     algorithm: KemAlgorithm::MlKem512,
                 },
                 "the ml-kem-512 ciphertext has the wrong length",
+            ),
+            (
+                CryptoError::KeyTransportPublicKey {
+                    algorithm: KeyTransportAlgorithm::RsaOaep2048Sha1,
+                },
+                "the rsa-oaep-2048-sha1 public key was refused",
+            ),
+            (
+                CryptoError::KeyTransportPrivateKey {
+                    algorithm: KeyTransportAlgorithm::RsaOaep3072Sha384,
+                },
+                "the rsa-oaep-3072-sha384 private key was refused",
+            ),
+            (
+                CryptoError::KeyTransportPlaintextLength {
+                    algorithm: KeyTransportAlgorithm::RsaOaep4096Sha512,
+                    bytes: 1,
+                },
+                "a plaintext of 1 bytes exceeds rsa-oaep-4096-sha512's maximum of 382 bytes",
+            ),
+            (
+                CryptoError::KeyTransportDecrypt,
+                "the RSA-OAEP ciphertext could not be decrypted",
             ),
             (
                 CryptoError::KemBindingMismatch {

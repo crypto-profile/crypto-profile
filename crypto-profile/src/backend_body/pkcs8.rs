@@ -244,6 +244,18 @@ const RSA_ALGORITHM: &[u8] = &[
     0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
 ];
 
+/// The RSAPublicKey inside `der`, once `der` is exactly one RFC 5280 §4.1.2.7 SubjectPublicKeyInfo
+/// with rsaEncryption and NULL parameters and a BIT STRING of no unused bits, and nothing after it.
+pub(crate) fn rsa_spki_public_key(der: &[u8]) -> Option<&[u8]> {
+    let (0x30, body, []) = split_tlv(der)? else {
+        return None;
+    };
+    match split_tlv(body.strip_prefix(RSA_ALGORITHM)?)? {
+        (0x03, [0x00, key @ ..], []) => Some(key),
+        _ => None,
+    }
+}
+
 // RFC 8017 §3.2: a positive INTEGER, DER-minimal (X.690 §8.3.2): its contents and what follows.
 fn positive(der: &[u8]) -> Option<(&[u8], &[u8])> {
     match split_tlv(der)? {
