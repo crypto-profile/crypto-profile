@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The repository builds with Rust 1.100.1. The oldest supported Rust is still 1.99.1.
 - Both lockfiles take the newest compatible release of every crate that is at least five days old. The interop tests run against OpenSSL 4.1.1, where they ran against 3.5.9, and CI runs on the Ubuntu 26.04 and macOS 26 images.
 - Dependabot now watches transitive crates and the Rust toolchain, and hides only the two bindgen releases with the #107 defect. Renovate watches the versions Dependabot cannot read (`renovate.json`).
+- A release now needs the macOS tests of both backends to have passed on the tagged commit (`ci/macos-tested.sh`). They still run on pull requests but are no longer required to merge, because GitHub often has no macOS arm64 machine to run them.
 
 ### Fixed
 

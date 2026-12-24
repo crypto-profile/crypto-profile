@@ -19,7 +19,9 @@ These rules apply to every contributor, human or AI-assisted. [`docs/usage.md`](
 
 Run these gates for both workspaces. The root lockfile covers core and 4.x; 3.x has its own lockfile. Use `--locked` so a gate cannot silently change either resolution. Clear target-qualified `AWS_LC_FIPS_SYS_STATIC_<target>` variables before selecting a linkage. Use separate target directories for static and dynamic builds.
 
-Releases are cut by pushing a `vX.Y.Z` tag on a commit already on `main`; `release.yml` verifies ancestry, lockstep and packaging, then publishes after the maintainer approves the `release` environment, and attests each `.crate` only when the file crates.io serves matches the package built from the tagged commit. `ci/package.sh` packages committed files, so commit before running it.
+Releases are cut by pushing a `vX.Y.Z` tag on a commit already on `main`; `release.yml` verifies ancestry, that the macOS tests passed on that commit, lockstep and packaging, then publishes after the maintainer approves the `release` environment, and attests each `.crate` only when the file crates.io serves matches the package built from the tagged commit. `ci/package.sh` packages committed files, so commit before running it.
+
+The two macOS test jobs run on every pull request but are not required to merge, because GitHub often has no macOS arm64 machine free and cancels them. They run again on `main`, and a release needs both to have passed on the tagged commit. Before tagging, run `GH_REPO=crypto-profile/crypto-profile ci/macos-tested.sh <commit>`; if it refuses, re-run the jobs in that commit's `ci` run. Only the annotation "The job was not acquired by Runner" means no machine was free: a macOS job that started and did not pass, one cancelled at the 30-minute limit included, is a bug to fix before merging.
 
 ```sh
 cargo fmt --all --check
@@ -43,6 +45,7 @@ ci/backend-links-negative.sh
 ci/module-guard-negative.sh
 ci/build-script-tests.sh
 ci/release-lockstep.sh
+ci/macos-tested-negative.sh
 ci/package.sh "$(mktemp -d)"
 ci/macro-mutation-smoke.sh
 ci/cargo-tool-negative.sh

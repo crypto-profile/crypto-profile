@@ -18,12 +18,19 @@ jobs:
   verify:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: ci/macos-tested.sh "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - run: rustup toolchain install
       - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
       - run: ci/release-lockstep.sh
