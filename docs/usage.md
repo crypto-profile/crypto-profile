@@ -312,7 +312,7 @@ The conformance suite (`crypto-profile/src/conformance/`, run by every backend) 
 
 | Area | Vectors |
 |---|---|
-| ECDSA verification | Wycheproof P-256/SHA-256, P-384/SHA-384, P-521/SHA-512 |
+| ECDSA verification | Wycheproof P-256/SHA-256, P-384/SHA-384, P-521/SHA-512, with DER signatures (`verify`) and with fixed-width ones (`verify_fixed`; 173 valid and 89 invalid cases, 193 and 87, and 231 and 87) |
 | Ed25519 verification | Wycheproof, and RFC 8032 §7.1 tests 1 to 3 |
 | RSA PKCS#1 v1.5 SHA-384 verification | Wycheproof at 2048, 3072 and 4096 bits |
 | RSA-PSS SHA-384, MGF1 SHA-384, 48-byte salt, verification | Wycheproof at 2048 and 4096 bits; and the cases of Wycheproof's miscellaneous PSS file, of which only those with SHA-384, MGF1 SHA-384 and a 48-byte salt verify |
@@ -334,7 +334,7 @@ The conformance suite (`crypto-profile/src/conformance/`, run by every backend) 
 | Sealed box | a version-1 known-answer blob from an independent implementation, and a blob sealed by crypto-profile 0.9.0, each of which must open unchanged |
 | ML-KEM sealed box (version 2) | a blob sealed by crypto-profile, with its key, which must open unchanged: crate-produced, independently verified (OpenSSL 3.5.9 decapsulation and a Go standard-library HKDF-SHA384 and AES-256-GCM open, before it was recorded; `vectors/SOURCES.md`) |
 
-**A module refusal on aarch64 ([#24](https://github.com/crypto-profile/crypto-profile/issues/24)).** On every aarch64 target, both module lines refuse two valid Wycheproof P-256/SHA-256 signatures: tcId 483 (s = 2^128) and tcId 484 (s = n - 2^128). The refusal fails closed, and no invalid signature is accepted on any target. An honest signature lands on either value with probability about 2^-255. The conformance test asserts both refusals on aarch64, so it fails once a module fixes them.
+**A module refusal on aarch64 ([#24](https://github.com/crypto-profile/crypto-profile/issues/24)).** On every aarch64 target, both module lines refuse two valid Wycheproof P-256/SHA-256 signatures: tcId 483 (s = 2^128) and tcId 484 (s = n - 2^128), which are tcId 261 and 262 of the fixed-width file. An honest signature lands on either value with probability about 2^-255, and no invalid vector is accepted on any target. The cause is the module's variable-time inverse modulo the P-256 group order, which only verification uses; signing is not affected ([aws/aws-lc#3715](https://github.com/aws/aws-lc/issues/3715)). AWS-LC's maintainers say a wrong inverse can also make the module accept a signature a correct verifier refuses, that such a signature can be transformed into one a correct verifier accepts, and that the analysis found no meaningful way to forge with it. AWS-LC fixed it outside its FIPS branches in 5.6.0 and does not plan to backport it to the existing ones, so neither module line has the fix. The conformance tests assert the refusals on aarch64, so they fail once a module fixes them.
 
 Gaps, and what covers them instead:
 - **ECDSA P-521/SHA-384** has no Wycheproof file. Its signatures are checked by the CSR test, which verifies every algorithm's CSR signature (`crypto-profile/src/backend_body/csr.rs`, `every_algorithm_signs_a_request_for_its_own_key`): on 4.x with rustls-webpki, on 3.x with the crate's own verifiers, because rustls-webpki's aws-lc-rs verifiers need aws-lc-rs 1.18. The 3.x check is therefore not independent; independence rests on the 4.x differential test, which compares the shared verifiers with the upstream ones.
@@ -535,12 +535,22 @@ let der = key.to_pkcs8_der()?; // zeroized on drop
 let again = signature::KeyPair::from_pkcs8_der(&admitted, SignatureAlgorithm::MlDsa87, &der)?;
 ```
 
-- **Admission.** `admit` gives the profile's signatures outside TLS, independently of `resolve` and its TLS key list. `generate`, `from_pkcs8_der` and `verify` refuse an algorithm the profile does not admit with `CryptoError::NotInProfile`, or one the module line lacks with `CryptoError::Unavailable`, before they look at a key. Which profiles admit which: [`profiles.md`](profiles.md) §15. `cnsa2` admits ML-DSA-87 only, so it signs on 4.x only; `bsi` admits RSA-PSS at 3072 and 4096 bits only.
+- **Admission.** `admit` gives the profile's signatures outside TLS, independently of `resolve` and its TLS key list. `generate`, `from_pkcs8_der`, `verify` and `verify_fixed` refuse an algorithm the profile does not admit with `CryptoError::NotInProfile`, or one the module line lacks with `CryptoError::Unavailable`, before they look at a key. Which profiles admit which: [`profiles.md`](profiles.md) §15. `cnsa2` admits ML-DSA-87 only, so it signs on 4.x only; `bsi` admits RSA-PSS at 3072 and 4096 bits only.
 - **RSA-PSS.** `Rsa2048Sha384Pss`, `Rsa3072Sha384Pss` and `Rsa4096Sha384Pss` sign RSASSA-PSS with SHA-384, MGF1 with SHA-384 and a 48-byte salt, and verify only that salt length. The key is an ordinary RSA key; `signature_oid()` is `id-RSASSA-PSS`. They are not TLS key algorithms. Nothing binds a key to one padding: `from_pkcs8_der` takes an RSA key under either variant of its size, and RFC 8017 §6 and RFC 4055 §8 say to keep one key to one scheme, so that is the caller's (#59).
 - **Private keys.** `from_pkcs8_der` takes one DER OneAsymmetricKey in the form its RFCs define and refuses anything else with `CryptoError::SignaturePrivateKey`, before the module parses it; a carried public key must be the key's own, and an ML-DSA-87 key that carries both the seed and the expanded key must carry the expanded key its seed expands to, byte for byte (RFC 9881 §8.2). The PKCS#8 structures, field by field: `KeyPair::from_pkcs8_der`'s documentation and [decision 0015](decisions/0015-signatures.md).
-- **Public keys.** `verify` takes the raw key, `KeyPair::public_key()`'s form, the bytes of a SubjectPublicKeyInfo's `subjectPublicKey`: an uncompressed SEC 1 point, a 32-byte Ed25519 key, a 2,592-byte ML-DSA-87 key or an RFC 8017 `RSAPublicKey`. Anything else is `CryptoError::SignaturePublicKey`; a signature that does not verify is `CryptoError::Verify`.
+- **Public keys.** `verify` and `verify_fixed` take the raw key, `KeyPair::public_key()`'s form, the bytes of a SubjectPublicKeyInfo's `subjectPublicKey`: an uncompressed SEC 1 point, a 32-byte Ed25519 key, a 2,592-byte ML-DSA-87 key or an RFC 8017 `RSAPublicKey`. Anything else is `CryptoError::SignaturePublicKey`; a signature that does not verify is `CryptoError::Verify`.
 - **A key is held once.** A `KeyPair` holds the parsed key, so `sign` does not parse it again. `to_pkcs8_der()` encodes it on each call: ECDSA, RSA and ML-DSA-87 (the seed) as version v1, Ed25519 as version v2 with its public key. Attributes an import carried are dropped. `KeyPair` is not `Clone`, and its `Debug` prints the algorithm only.
-- **Signatures.** ECDSA signatures are DER `Ecdsa-Sig-Value`, with AWS-LC's hedged random nonce. ML-DSA-87 signs pure ML-DSA, hedged, with the empty context.
+- **Signatures.** `sign` and `verify` use DER `Ecdsa-Sig-Value` for ECDSA. The nonce is AWS-LC's hedged random one. ML-DSA-87 signs pure ML-DSA, hedged, with the empty context.
+- **ECDSA for JOSE.** `KeyPair::sign_fixed` and `signature::verify_fixed` use the fixed-width form of RFC 7518 §3.4, R then S: `EcdsaP256Sha256` is `ES256` (64 bytes), `EcdsaP384Sha384` is `ES384` (96) and `EcdsaP521Sha512` is `ES512` (132). Any other algorithm is `CryptoError::SignatureFixedWidth`. Admission is `verify`'s: `cnsa1` admits `ES384` only, and `cnsa2` and `bsi` admit none of them. Choose `ES384` for new work; `ES256` is there for peers that need it.
+
+  ```rust
+  let admitted = admit(Profile::Cnsa1, Options::default());
+  let key = signature::KeyPair::generate(&admitted, SignatureAlgorithm::EcdsaP384Sha384)?;
+  let sig = key.sign_fixed(signing_input)?; // 96 bytes; base64url-encode it as the JWS Signature
+  signature::verify_fixed(&admitted, SignatureAlgorithm::EcdsaP384Sha384, key.public_key(), signing_input, &sig)?;
+  ```
+
+  Take the algorithm from your configuration, never from the token's `alg` header (RFC 8725 §3.1). The header, base64url and JWK are the caller's, and the nonces are not the deterministic ones RFC 8725 §3.2 recommends ([`profiles.md`](profiles.md) section 4, items 33 and 35).
 - **Asserting approval.** `assert_admitted_approved(&admitted, &[Family::Signature])` walks the cells of the admitted signatures. It passes every profile on 4.x. On 3.x static it refuses every profile that admits Ed25519 (`unrestricted` and `fips1403`), which #5314 does not list as an approved service, and it passes every other profile on 3.x.
 - **Names.** `SignatureAlgorithm::as_str()` and `FromStr` use the TLS key names, and `rsa2048-sha384-pss`, `rsa3072-sha384-pss` and `rsa4096-sha384-pss`.
 

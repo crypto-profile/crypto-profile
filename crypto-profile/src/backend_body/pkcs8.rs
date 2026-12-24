@@ -257,7 +257,7 @@ pub(crate) fn rsa_spki_public_key(der: &[u8]) -> Option<&[u8]> {
 }
 
 // RFC 8017 §3.2: a positive INTEGER, DER-minimal (X.690 §8.3.2): its contents and what follows.
-fn positive(der: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(crate) fn positive(der: &[u8]) -> Option<(&[u8], &[u8])> {
     match split_tlv(der)? {
         (0x02, value @ ([0x01..=0x7f, ..] | [0x00, 0x80..=0xff, ..]), rest) => Some((value, rest)),
         _ => None,

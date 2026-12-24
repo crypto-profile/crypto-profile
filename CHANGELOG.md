@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `CryptoError::KeyTransportPublicKey`, `CryptoError::KeyTransportPrivateKey`, `CryptoError::KeyTransportPlaintextLength` and `CryptoError::KeyTransportDecrypt`.
 - RSA-OAEP under `cnsa1`: 4096 and 3072 bits with SHA-384, and 2048 bits with SHA-384 under `Options::cnsa1_unclassified_nss`, on CNSSP 15 (2016) Annex B ¶2b. The option's reading is the maintainer's current ruling and may be revisited; the option still widens no TLS list. `cnsa2` admits no key transport.
 - `PeerKeyRule::rsa_exponent_bounded` and `PeerKey::RsaExponentOutOfRange`, for the peer-certificate rule's RSA exponent check (#78, decision 0007).
+- `signature::KeyPair::sign_fixed` and `signature::verify_fixed`, on both backends: ECDSA signatures in the fixed-width form JOSE uses, R then S (RFC 7518 §3.4), for P-256 with SHA-256 (`ES256`), P-384 with SHA-384 (`ES384`) and P-521 with SHA-512 (`ES512`), under the same profile admission as the DER form (#56, decision 0015). `CryptoError::SignatureFixedWidth` refuses every other algorithm. The conformance suite gains the three Wycheproof `ecdsa_*_p1363_test.json` files.
 - Wycheproof RSA-OAEP vectors (`rsa_oaep_*_test.json`) and the profile sweep for key transport in the conformance suite, with provenance in `vectors/SOURCES.md`.
 
 ### Changed

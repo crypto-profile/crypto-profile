@@ -39,6 +39,7 @@ enum Kind {
     Ecdsa {
         signing: &'static sig::EcdsaSigningAlgorithm,
         verifying: &'static sig::EcdsaVerificationAlgorithm,
+        fixed: Option<&'static sig::EcdsaVerificationAlgorithm>,
         curve: &'static str,
         key: &'static pkcs8::EcCurve,
         public_len: usize,
@@ -58,6 +59,7 @@ fn kind(a: S) -> Result<Kind, CryptoError> {
         S::EcdsaP256Sha256 => Kind::Ecdsa {
             signing: &sig::ECDSA_P256_SHA256_ASN1_SIGNING,
             verifying: &sig::ECDSA_P256_SHA256_ASN1,
+            fixed: Some(&sig::ECDSA_P256_SHA256_FIXED),
             curve: SECP256R1,
             key: &pkcs8::P256,
             public_len: 65,
@@ -65,6 +67,7 @@ fn kind(a: S) -> Result<Kind, CryptoError> {
         S::EcdsaP384Sha384 => Kind::Ecdsa {
             signing: &sig::ECDSA_P384_SHA384_ASN1_SIGNING,
             verifying: &sig::ECDSA_P384_SHA384_ASN1,
+            fixed: Some(&sig::ECDSA_P384_SHA384_FIXED),
             curve: SECP384R1,
             key: &pkcs8::P384,
             public_len: 97,
@@ -72,6 +75,7 @@ fn kind(a: S) -> Result<Kind, CryptoError> {
         S::EcdsaP521Sha384 => Kind::Ecdsa {
             signing: &sig::ECDSA_P521_SHA384_ASN1_SIGNING,
             verifying: &sig::ECDSA_P521_SHA384_ASN1,
+            fixed: None,
             curve: SECP521R1,
             key: &pkcs8::P521,
             public_len: 133,
@@ -79,6 +83,7 @@ fn kind(a: S) -> Result<Kind, CryptoError> {
         S::EcdsaP521Sha512 => Kind::Ecdsa {
             signing: &sig::ECDSA_P521_SHA512_ASN1_SIGNING,
             verifying: &sig::ECDSA_P521_SHA512_ASN1,
+            fixed: Some(&sig::ECDSA_P521_SHA512_FIXED),
             curve: SECP521R1,
             key: &pkcs8::P521,
             public_len: 133,
@@ -308,7 +313,9 @@ impl KeyPair {
     }
 
     /// Signs `msg` with the held key. RSA keys sign RSASSA-PKCS1-v1_5 with SHA-384, or, for an
-    /// RSA-PSS variant, RSASSA-PSS with SHA-384, MGF1 with SHA-384 and a 48-byte salt.
+    /// RSA-PSS variant, RSASSA-PSS with SHA-384, MGF1 with SHA-384 and a 48-byte salt. An ECDSA
+    /// signature is a DER `Ecdsa-Sig-Value` (RFC 3279 §2.2.3); [`KeyPair::sign_fixed`] gives the
+    /// fixed-width form.
     pub fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let fail = |_| CryptoError::Sign;
         match &self.key {
@@ -326,6 +333,16 @@ impl KeyPair {
             }
             Held::MlDsa(k) => k.sign(msg),
         }
+    }
+
+    /// Signs `msg` as [`KeyPair::sign`] does and returns the signature in the fixed-width form of
+    /// RFC 7518 §3.4, which JOSE uses: R then S, each big-endian and padded with leading zeros to
+    /// the curve's length. That is 64 bytes for ECDSA P-256 with SHA-256 (`ES256`), 96 for P-384
+    /// with SHA-384 (`ES384`) and 132 for P-521 with SHA-512 (`ES512`). Refuses a key of any other
+    /// algorithm with `CryptoError::SignatureFixedWidth`.
+    pub fn sign_fixed(&self, msg: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let (_, width) = fixed_width(self.alg, kind(self.alg)?)?;
+        fixed_from_der(&self.sign(msg)?, width).ok_or(CryptoError::Sign)
     }
 }
 
@@ -367,6 +384,38 @@ fn rsa_encoding(a: S) -> &'static dyn sig::RsaEncoding {
     } else {
         &sig::RSA_PKCS1_SHA384
     }
+}
+
+fn fixed_width(
+    a: S,
+    k: Kind,
+) -> Result<(&'static sig::EcdsaVerificationAlgorithm, usize), CryptoError> {
+    match k {
+        Kind::Ecdsa {
+            fixed: Some(verifying),
+            key,
+            ..
+        } => Ok((verifying, key.scalar_len)),
+        _ => Err(CryptoError::SignatureFixedWidth { algorithm: a }),
+    }
+}
+
+// RFC 3279 §2.2.3 Ecdsa-Sig-Value to RFC 7518 §3.4 R || S.
+fn fixed_from_der(der: &[u8], width: usize) -> Option<Vec<u8>> {
+    let (0x30, body, []) = pkcs8::split_tlv(der)? else {
+        return None;
+    };
+    let (r, rest) = pkcs8::positive(body)?;
+    let (s, []) = pkcs8::positive(rest)? else {
+        return None;
+    };
+    let mut out = Vec::with_capacity(2 * width);
+    for integer in [r, s] {
+        let magnitude = integer.strip_prefix(&[0]).unwrap_or(integer);
+        out.resize(out.len() + width.checked_sub(magnitude.len())?, 0);
+        out.extend_from_slice(magnitude);
+    }
+    Some(out)
 }
 
 fn check(admitted: &Admitted, a: S) -> Result<(), CryptoError> {
@@ -526,7 +575,8 @@ pub(crate) fn rsa_public_key_is(public_key: &[u8], bits: u32) -> bool {
 /// bytes, a 32-byte Ed25519 key, a 2,592-byte ML-DSA-87 key, or an RFC 8017 `RSAPublicKey` whose
 /// modulus is exactly `a`'s bit length and whose public exponent is 65537, so never a
 /// SubjectPublicKeyInfo; then a signature that does not verify (`CryptoError::Verify`). An RSA-PSS
-/// variant accepts only SHA-384, MGF1 with SHA-384 and a 48-byte salt.
+/// variant accepts only SHA-384, MGF1 with SHA-384 and a 48-byte salt. An ECDSA signature is a DER
+/// `Ecdsa-Sig-Value` (RFC 3279 §2.2.3); [`verify_fixed`] takes the fixed-width form.
 pub fn verify(
     admitted: &Admitted,
     a: S,
@@ -545,6 +595,29 @@ pub fn verify(
         Kind::MlDsa87 => MlDsa::verifier()?,
     };
     sig::UnparsedPublicKey::new(v, public_key)
+        .verify(msg, signature)
+        .map_err(|_| CryptoError::Verify)
+}
+
+/// Verifies `signature`, in the fixed-width form [`KeyPair::sign_fixed`] returns, over `msg` under
+/// the raw public key `public_key` of algorithm `a`. Refuses, in this order, an algorithm
+/// `admitted`'s profile does not admit outside TLS, or its module line lacks
+/// (`Admitted::admit_signature`); then one with no fixed-width form
+/// (`CryptoError::SignatureFixedWidth`); then a public key [`verify`] would refuse
+/// (`CryptoError::SignaturePublicKey`); then a signature that does not verify, a DER one or one of
+/// any other length among them (`CryptoError::Verify`).
+pub fn verify_fixed(
+    admitted: &Admitted,
+    a: S,
+    public_key: &[u8],
+    msg: &[u8],
+    signature: &[u8],
+) -> Result<(), CryptoError> {
+    check(admitted, a)?;
+    let k = kind(a)?;
+    let (verifying, _) = fixed_width(a, k)?;
+    checked_public_key(a, k, public_key)?;
+    sig::UnparsedPublicKey::new(verifying, public_key)
         .verify(msg, signature)
         .map_err(|_| CryptoError::Verify)
 }
@@ -590,6 +663,154 @@ pub(crate) mod tests {
                 verify(&u(), a, k.public_key(), b"messagE", &sig),
                 Err(CryptoError::Verify),
                 "{a}"
+            );
+        }
+    }
+
+    const FIXED: [(S, usize); 3] = [
+        (S::EcdsaP256Sha256, 32),
+        (S::EcdsaP384Sha384, 48),
+        (S::EcdsaP521Sha512, 66),
+    ];
+
+    #[test]
+    fn a_der_signature_becomes_r_then_s_at_the_curves_width() {
+        for (_, width) in FIXED {
+            let padded = |last: &[u8]| [&vec![0; width - last.len()][..], last].concat();
+            let full = [&[0x01][..], &vec![0xab; width - 1]].concat();
+            let high = vec![0xff; width];
+            for (r, s, want) in [
+                (vec![1], vec![2], [padded(&[1]), padded(&[2])].concat()),
+                (
+                    vec![0x00, 0x80],
+                    vec![0x7f, 0x00],
+                    [padded(&[0x80]), padded(&[0x7f, 0x00])].concat(),
+                ),
+                (full.clone(), vec![3], [full.clone(), padded(&[3])].concat()),
+                (
+                    vec![4],
+                    [&[0][..], &high].concat(),
+                    [padded(&[4]), high.clone()].concat(),
+                ),
+            ] {
+                let der = sequence(&[tlv(0x02, &r), tlv(0x02, &s)]);
+                assert_eq!(fixed_from_der(&der, width), Some(want), "{width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_der_signature_that_is_not_two_positive_integers_that_fit_is_refused() {
+        let int = |v: &[u8]| tlv(0x02, v);
+        let (r, s) = (int(&[1]), int(&[2]));
+        for (_, width) in FIXED {
+            let long = int(&vec![1; width + 1]);
+            for (why, der) in [
+                ("empty", vec![]),
+                ("no integers", sequence(&[])),
+                ("one integer", sequence(std::slice::from_ref(&r))),
+                ("three", sequence(&[r.clone(), s.clone(), int(&[3])])),
+                (
+                    "trailing",
+                    [sequence(&[r.clone(), s.clone()]), vec![0]].concat(),
+                ),
+                ("tag", tlv(0x31, &[r.clone(), s.clone()].concat())),
+                ("zero r", sequence(&[int(&[0]), s.clone()])),
+                ("zero s", sequence(&[r.clone(), int(&[0])])),
+                ("negative s", sequence(&[r.clone(), int(&[0x80])])),
+                ("not minimal", sequence(&[int(&[0, 1]), s.clone()])),
+                ("long r", sequence(&[long.clone(), s.clone()])),
+                ("long s", sequence(&[r.clone(), long])),
+            ] {
+                assert_eq!(fixed_from_der(&der, width), None, "{width} {why}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fixed_width_signature_verifies_and_never_crosses_into_der() {
+        for (a, width) in FIXED {
+            let k = KeyPair::generate(&u(), a).unwrap();
+            let fixed = |msg: &[u8], sig: &[u8]| verify_fixed(&u(), a, k.public_key(), msg, sig);
+            let signature = k.sign_fixed(b"m").unwrap();
+            assert_eq!(signature.len(), 2 * width, "{a}");
+            assert_eq!(fixed(b"m", &signature), Ok(()), "{a}");
+
+            let integer = |v: &[u8]| {
+                let at = v.iter().position(|b| *b != 0).unwrap();
+                let sign = if v[at] & 0x80 == 0 { &[][..] } else { &[0][..] };
+                tlv(0x02, &[sign, &v[at..]].concat())
+            };
+            let (r, s) = signature.split_at(width);
+            let der = sequence(&[integer(r), integer(s)]);
+            assert_eq!(verify(&u(), a, k.public_key(), b"m", &der), Ok(()), "{a}");
+
+            let flipped = |at: usize| {
+                let mut out = signature.clone();
+                out[at] ^= 1;
+                out
+            };
+            for (why, bad) in [
+                ("flipped r", flipped(width - 1)),
+                ("flipped s", flipped(2 * width - 1)),
+                ("short", signature[..2 * width - 1].to_vec()),
+                ("long", [&signature[..], &[0]].concat()),
+                ("empty", vec![]),
+                ("zeros", vec![0; 2 * width]),
+                ("swapped", [s, r].concat()),
+                ("der", der),
+            ] {
+                assert_eq!(fixed(b"m", &bad), Err(CryptoError::Verify), "{a} {why}");
+            }
+            assert_eq!(fixed(b"M", &signature), Err(CryptoError::Verify), "{a}");
+            assert_eq!(
+                verify(&u(), a, k.public_key(), b"m", &signature),
+                Err(CryptoError::Verify),
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_three_jose_pairings_have_a_fixed_width_form() {
+        for &a in S::ALL {
+            if FIXED.iter().any(|(fixed, _)| *fixed == a) {
+                continue;
+            }
+            if !crate::capability(crate::MODULE, Algorithm::Signature(a)).available {
+                assert_eq!(
+                    verify_fixed(&u(), a, b"", b"", b""),
+                    Err(CryptoError::Unavailable(Algorithm::Signature(a)))
+                );
+                continue;
+            }
+            let refused = CryptoError::SignatureFixedWidth { algorithm: a };
+            let k = KeyPair::generate(&u(), a).unwrap();
+            assert_eq!(k.sign_fixed(b"m"), Err(refused), "{a}");
+            assert_eq!(
+                verify_fixed(&u(), a, b"not a key", b"m", b""),
+                Err(refused),
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_fixed_checks_admission_then_the_form_then_the_key() {
+        let cnsa2 = admit(Profile::Cnsa2, Options::default());
+        for a in [S::EcdsaP384Sha384, S::EcdsaP521Sha384] {
+            assert_eq!(
+                verify_fixed(&cnsa2, a, b"not a key", b"m", b""),
+                Err(CryptoError::NotInProfile {
+                    profile: Profile::Cnsa2,
+                    algorithm: Algorithm::Signature(a)
+                })
+            );
+        }
+        for (a, _) in FIXED {
+            assert_eq!(
+                verify_fixed(&u(), a, b"not a key", b"m", b""),
+                Err(CryptoError::SignaturePublicKey { algorithm: a })
             );
         }
     }

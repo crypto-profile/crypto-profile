@@ -72,6 +72,8 @@ impl KeyPair {
 
 **Fixed-width ECDSA (maintainer, 2026-11-03)** for JOSE (RFC 7518 §3.4) is not in this decision: it is #56, a 0.10.x addition. ECDSA signatures are DER `Ecdsa-Sig-Value`.
 
+*(Amended 2026-12-24, #56, maintainer: offered as two functions, `KeyPair::sign_fixed` and `signature::verify_fixed`, not as new `SignatureAlgorithm` variants. The algorithm is what a profile admits and what a module cell describes, and the encoding changes neither; a variant per encoding would let one key exist under two names and repeat its ECDSA cells. They cover the pairings RFC 7518 §3.4 defines: P-256 with SHA-256, P-384 with SHA-384 and P-521 with SHA-512. Any other algorithm is refused with `CryptoError::SignatureFixedWidth`, after admission and before the public key is read. A key is still held once: `sign_fixed` signs through the held key and converts the module's DER, and refuses to return a signature that is not two positive INTEGERs that fit the curve's length. `verify_fixed` passes the signature to aws-lc-rs, which refuses any length but twice the curve's.)*
+
 **Profiles (maintainer, 2026-11-03).** Each profile admits from its own text (decision 0008), separately from its TLS keys:
 
 | Profile | Admits, in preference order | Governing text |
@@ -115,6 +117,7 @@ The ECDSA order is the order of each profile's key agreement curves (P-384, P-52
 5. **ECDSA nonces** are AWS-LC's hedged random k ("a SHA512 hash of the private key and digest as additional data into the RBG", `crypto/fipsmodule/ecdsa/ecdsa.c`), not RFC 6979; FIPS 186-5 §6.3 approves both.
 6. **No FIPS 204 context strings.** aws-lc-rs passes none, so ML-DSA-87 signs with the empty context.
 7. **Fixed-width ECDSA** (JOSE) is #56.
+   *(Amended 2026-12-24, #56: closed. What remains is that the nonces are not RFC 6979's, which RFC 8725 §3.2 says JWT libraries SHOULD use; residual 5 describes the ones the module draws.)*
 8. **The key `csr::generate_csr` returns** is a `signature::KeyPair` made without an `Admitted`: it signs and exports under no profile (#57). The `signature` family governs keys made through `KeyPair::generate` and `KeyPair::from_pkcs8_der`, and `signature::verify`.
    *(Amended 2026-11-04, #57: closed. `csr::generate_csr` takes a `tls::CertificateKey`, generated or imported under a `Resolved` (`CertificateKey::generate`, `CertificateKey::from_pkcs8_der`) and admitted against its TLS key list. The key has no `sign`; it signs through the TLS key provider with the policy's TLS schemes, and its PKCS#8 export is the private key, which imports as a `signature::KeyPair` only under an `Admitted` whose signatures admit the algorithm; [decision 0016](0016-tls-certificate-keys.md).)*
 9. **One RSA key, one scheme.** The RSA-PSS variants use `rsaEncryption` keys (RFC 4055 §1.2's `id-RSASSA-PSS` key is not used), so `from_pkcs8_der` takes one key under either padding of its size. RFC 8017 §6 (pp. 17-18) does not recommend using one RSA key pair in more than one scheme, and RFC 4055 §8 (p. 22) says a key that signs RSASSA-PSS should not be used for other purposes; keeping a key to one variant is the caller's (#59).
