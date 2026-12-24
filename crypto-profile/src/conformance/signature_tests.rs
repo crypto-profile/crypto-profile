@@ -21,6 +21,7 @@ macro_rules! __conformance_signature_tests {
             pkcs8: Vec<u8>,
             public: Vec<u8>,
             signature: Vec<u8>,
+            fixed: Option<Vec<u8>>,
         }
 
         fn fixtures() -> Vec<Fixture> {
@@ -36,6 +37,12 @@ macro_rules! __conformance_signature_tests {
                         pkcs8: k.to_pkcs8_der().unwrap().to_vec(),
                         public: k.public_key().to_vec(),
                         signature: k.sign(b"m").unwrap(),
+                        fixed: match algorithm {
+                            S::EcdsaP256Sha256 | S::EcdsaP384Sha384 | S::EcdsaP521Sha512 => {
+                                Some(k.sign_fixed(b"m").unwrap())
+                            }
+                            _ => None,
+                        },
                     }
                 })
                 .collect()
@@ -176,6 +183,47 @@ macro_rules! __conformance_signature_tests {
         }
 
         #[test]
+        fn conformance_wycheproof_ecdsa_fixed_width() {
+            let u = unrestricted();
+            for (a, file, want) in [
+                (S::EcdsaP256Sha256, vectors::ECDSA_P256_FIXED, (173, 89)),
+                (S::EcdsaP384Sha384, vectors::ECDSA_P384_FIXED, (193, 87)),
+                (S::EcdsaP521Sha512, vectors::ECDSA_P521_FIXED, (231, 87)),
+            ] {
+                let (mut valid, mut invalid) = (0, 0);
+                for (pk, msg, sig, result, id) in
+                    $crate::conformance::__wycheproof_sig_cases(file, "publicKey", "uncompressed")
+                {
+                    // AWS-LC refuses these valid P-256 signatures on aarch64 (#24).
+                    let module_refuses = cfg!(target_arch = "aarch64")
+                        && a == S::EcdsaP256Sha256
+                        && matches!(id, 261 | 262);
+                    let want = match result.as_str() {
+                        "valid" => {
+                            valid += 1;
+                            if module_refuses {
+                                Err(CryptoError::Verify)
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        "invalid" => {
+                            invalid += 1;
+                            Err(CryptoError::Verify)
+                        }
+                        other => panic!("{a} tcId {id}: unknown result {other:?}"),
+                    };
+                    assert_eq!(
+                        signature::verify_fixed(&u, a, &pk, &msg, &sig),
+                        want,
+                        "{a} tcId {id}"
+                    );
+                }
+                assert_eq!((valid, invalid), want, "{a}");
+            }
+        }
+
+        #[test]
         fn conformance_signature_refusal_matrix() {
             let keys = fixtures();
             for &(p, off, on) in SIGNATURE_GOLDEN {
@@ -196,6 +244,21 @@ macro_rules! __conformance_signature_tests {
                         assert_eq!(
                             signature::verify(&a, s, &f.public, b"m", &f.signature),
                             want,
+                            "{p} {o} {s}"
+                        );
+                        let fixed = f.fixed.as_deref();
+                        assert_eq!(
+                            signature::verify_fixed(
+                                &a,
+                                s,
+                                &f.public,
+                                b"m",
+                                fixed.unwrap_or_default()
+                            ),
+                            want.and(match fixed {
+                                Some(_) => Ok(()),
+                                None => Err(CryptoError::SignatureFixedWidth { algorithm: s }),
+                            }),
                             "{p} {o} {s}"
                         );
                         assert_eq!(
@@ -227,6 +290,7 @@ macro_rules! __conformance_signature_tests {
                             Some(refused)
                         );
                         assert_eq!(signature::verify(&a, s, b"", b"", b""), Err(refused));
+                        assert_eq!(signature::verify_fixed(&a, s, b"", b"", b""), Err(refused));
                     }
                 }
             }

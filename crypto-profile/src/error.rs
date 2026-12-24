@@ -235,6 +235,12 @@ pub enum CryptoError {
         /// The signature algorithm.
         algorithm: SignatureAlgorithm,
     },
+    /// A signature algorithm with no fixed-width form. RFC 7518 §3.4 defines one for ECDSA P-256
+    /// with SHA-256, P-384 with SHA-384 and P-521 with SHA-512 only.
+    SignatureFixedWidth {
+        /// The signature algorithm.
+        algorithm: SignatureAlgorithm,
+    },
     /// A key algorithm the profile does not admit.
     KeyNotInProfile {
         /// The profile.
@@ -456,6 +462,9 @@ impl fmt::Display for CryptoError {
             CryptoError::SignaturePublicKey { algorithm } => {
                 write!(f, "the public key is not a raw {algorithm} public key")
             }
+            CryptoError::SignatureFixedWidth { algorithm } => {
+                write!(f, "{algorithm} has no fixed-width signature form")
+            }
             CryptoError::KeyNotInProfile { profile, algorithm } => {
                 write!(f, "the {profile} profile does not admit {algorithm} keys")
             }
@@ -657,7 +666,7 @@ mod tests {
             peer_certificates_match_profile: false,
             cnsa1_unclassified_nss: false,
         };
-        let table: [(CryptoError, &str); 28] = [
+        let table: [(CryptoError, &str); 29] = [
             (
                 CryptoError::EmptyProfile {
                     profile: Profile::Cnsa1,
@@ -673,6 +682,12 @@ mod tests {
                     category: Family::KeyAlgorithm,
                 },
                 "the cnsa2 profile, with no options, names no KeyAlgorithm",
+            ),
+            (
+                CryptoError::SignatureFixedWidth {
+                    algorithm: SignatureAlgorithm::EcdsaP521Sha384,
+                },
+                "ecdsa-p521-sha384 has no fixed-width signature form",
             ),
             (
                 CryptoError::KeyNotInProfile {

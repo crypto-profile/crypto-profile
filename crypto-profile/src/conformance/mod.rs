@@ -847,6 +847,15 @@ pub mod vectors {
     pub const ECDSA_P384: &str = include_str!("vectors/ecdsa_secp384r1_sha384_test.json");
     /// Wycheproof ECDSA P-521 / SHA-512.
     pub const ECDSA_P521: &str = include_str!("vectors/ecdsa_secp521r1_sha512_test.json");
+    /// Wycheproof ECDSA P-256/SHA-256, fixed-width (P1363) signatures.
+    pub const ECDSA_P256_FIXED: &str =
+        include_str!("vectors/ecdsa_secp256r1_sha256_p1363_test.json");
+    /// Wycheproof ECDSA P-384/SHA-384, fixed-width (P1363) signatures.
+    pub const ECDSA_P384_FIXED: &str =
+        include_str!("vectors/ecdsa_secp384r1_sha384_p1363_test.json");
+    /// Wycheproof ECDSA P-521/SHA-512, fixed-width (P1363) signatures.
+    pub const ECDSA_P521_FIXED: &str =
+        include_str!("vectors/ecdsa_secp521r1_sha512_p1363_test.json");
     /// Wycheproof Ed25519.
     pub const ED25519: &str = include_str!("vectors/ed25519_test.json");
     /// RFC 8032 Ed25519 test vectors 1-3.
