@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -156,19 +156,14 @@ jobs:
       fail-fast: false
       matrix:
         backend: [crypto-profile-awslc4, crypto-profile-awslc3]
-        platform: ${{ fromJSON(github.event.repository.private && '[{"name":"linux-x86_64-static","os":"ubuntu-26.04","dynamic":"0"},{"name":"linux-x86_64-dynamic","os":"ubuntu-26.04","dynamic":"1"}]' || '[{"name":"linux-x86_64-static","os":"ubuntu-26.04","dynamic":"0"},{"name":"linux-x86_64-dynamic","os":"ubuntu-26.04","dynamic":"1"},{"name":"linux-arm64-static","os":"ubuntu-26.04-arm","dynamic":"0"},{"name":"macos-arm64-dynamic","os":"macos-26","dynamic":"1"}]') }}
+        platform: ${{ fromJSON(github.event.repository.private && '[{"name":"linux-x86_64-static","os":"ubuntu-26.04","dynamic":"0"},{"name":"linux-x86_64-dynamic","os":"ubuntu-26.04","dynamic":"1"}]' || '[{"name":"linux-x86_64-static","os":"ubuntu-26.04","dynamic":"0"},{"name":"linux-x86_64-dynamic","os":"ubuntu-26.04","dynamic":"1"},{"name":"linux-arm64-static","os":"ubuntu-26.04-arm","dynamic":"0"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install build tools (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake golang clang
-      - name: Install build tools (macOS)
-        if: runner.os == 'macOS'
-        run: brew install cmake go
+      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
       - name: Test
         env:
           DYNAMIC: ${{ matrix.platform.dynamic }}
@@ -263,6 +258,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: ci/release-lockstep.sh
+      - run: ci/macos-tested-negative.sh
 
   package:
     runs-on: ubuntu-26.04

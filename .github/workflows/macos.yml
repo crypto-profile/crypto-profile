@@ -1,0 +1,42 @@
+name: macos
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ci/macos-tested.sh reads these job names.
+  test:
+    if: ${{ !github.event.repository.private }}
+    name: test (${{ matrix.backend }}, macos-arm64-dynamic)
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [crypto-profile-awslc4, crypto-profile-awslc3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: brew install cmake go
+      - name: Test
+        env:
+          AWS_LC_FIPS_SYS_STATIC: '0'
+        run: cargo test --manifest-path ${{ matrix.backend }}/Cargo.toml -p ${{ matrix.backend }} --all-features --locked
