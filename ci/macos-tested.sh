@@ -8,7 +8,7 @@ for backend in crypto-profile-awslc4 crypto-profile-awslc3; do
     --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion // .status')"
   if grep -qx failure <<<"$results" || ! grep -qx success <<<"$results"; then
     echo "$name has not passed on $sha: ${results:-it did not run}" >&2
-    echo "wait for it or re-run it in that commit's ci run, then re-run this job" >&2
+    echo "wait for it or re-run it in that commit's macos run, then re-run this job" >&2
     exit 1
   fi
 done
