@@ -27,14 +27,19 @@ pub struct Policy {
     /// Key-exchange groups.
     pub kx_groups: Vec<K>,
     /// Handshake signature schemes: those this side accepts from its peer, and those a key loaded
-    /// through this policy's provider signs with. Certificate-chain signature algorithms are not
-    /// restricted by the policy: the provider verifies them with every algorithm the module does
-    /// not refuse (decision 0018). A provider carries them in
+    /// through this policy's provider signs with. They do not restrict certificate-chain signature
+    /// algorithms: the provider verifies those with every algorithm the module does not refuse
+    /// (decision 0018), less the ones `refuse_256_bit_curves` removes. A provider carries them in
     /// [`TlsSignatureScheme::preference`](T::preference) order, the order every profile lists them
     /// in, whatever order they are given in.
     pub signature_schemes: Vec<T>,
     /// Canonical peer-certificate restrictions; hand-written policies default to none.
     pub peer_certificate_rule: Option<crypto_profile::PeerCertificateRuleId>,
+    /// Refuse P-256, X25519 and Ed25519
+    /// ([`Options::refuse_256_bit_curves`](crate::Options::refuse_256_bit_curves)). The policy may
+    /// not name them, and its provider carries no verifier for a P-256 or Ed25519 key, so a peer's
+    /// certification path or handshake signature that needs one is refused.
+    pub refuse_256_bit_curves: bool,
 }
 
 pub(crate) use crate::provider::assembly::group as rustls_group;
@@ -168,6 +173,7 @@ struct Tables {
 struct TableKey {
     scheme_bits: u64,
     rule: Option<crypto_profile::PeerCertificateRuleId>,
+    refuse_256_bit_curves: bool,
 }
 
 static TABLES: OnceLock<Mutex<HashMap<TableKey, Tables>>> = OnceLock::new();
@@ -176,6 +182,7 @@ static STRICT_TABLES: OnceLock<Mutex<HashMap<TableKey, Tables>>> = OnceLock::new
 fn tables_for_rule(
     set: &SchemeSet,
     rule: Option<crypto_profile::PeerCertificateRuleId>,
+    refuse_256_bit_curves: bool,
 ) -> Result<Tables, CryptoError> {
     let cache = match rule {
         None => &TABLES,
@@ -190,6 +197,7 @@ fn tables_for_rule(
         TableKey {
             scheme_bits: set.bits,
             rule,
+            refuse_256_bit_curves,
         },
         set,
     )
@@ -197,7 +205,19 @@ fn tables_for_rule(
 
 #[cfg(test)]
 fn tables(set: &SchemeSet) -> Result<Tables, CryptoError> {
-    tables_for_rule(set, None)
+    tables_for_rule(set, None, false)
+}
+
+type Verifiers = &'static [&'static dyn rustls::pki_types::SignatureVerificationAlgorithm];
+
+fn without_256_bit_curves(verifiers: Verifiers) -> Verifiers {
+    use rustls::pki_types::alg_id;
+    let kept: Vec<_> = verifiers
+        .iter()
+        .copied()
+        .filter(|v| ![alg_id::ECDSA_P256, alg_id::ED25519].contains(&v.public_key_alg_id()))
+        .collect();
+    Box::leak(kept.into_boxed_slice())
 }
 
 fn cached_tables(
@@ -213,15 +233,22 @@ fn cached_tables(
     }
     let base = base_provider();
     let verify = base.signature_verification_algorithms;
-    let mapping = select_schemes(verify.mapping, &set.ordered)?;
+    let mut mapping = select_schemes(verify.mapping, &set.ordered)?;
+    let mut all = verify.all;
     let schemes: Vec<_> = set
         .ordered
         .iter()
         .map(|t| rustls_scheme(*t))
         .collect::<Result<_, _>>()?;
+    if key.refuse_256_bit_curves {
+        all = without_256_bit_curves(all);
+        for (_, verifiers) in &mut mapping {
+            *verifiers = without_256_bit_curves(verifiers);
+        }
+    }
     let t = Tables {
         verification: Box::leak(Box::new(WebPkiSupportedAlgorithms {
-            all: verify.all,
+            all,
             mapping: Box::leak(mapping.into_boxed_slice()),
         })),
         keys: Box::leak(Box::new(PolicyKeyProvider {
@@ -245,6 +272,18 @@ fn no_duplicate<X: Copy + PartialEq>(
     Ok(())
 }
 
+fn no_refused_curve(p: &Policy) -> Result<(), CryptoError> {
+    if p.refuse_256_bit_curves {
+        if let Some(k) = p.kx_groups.iter().find(|k| k.is_256_bit_curve()) {
+            return Err(CryptoError::PolicyRefusesCurve(Algorithm::Kx(*k)));
+        }
+        if let Some(t) = p.signature_schemes.iter().find(|t| t.is_256_bit_curve()) {
+            return Err(CryptoError::PolicyRefusesCurve(Algorithm::Scheme(*t)));
+        }
+    }
+    Ok(())
+}
+
 fn validate(
     p: &Policy,
     available: impl Fn(Algorithm) -> Result<(), CryptoError>,
@@ -262,6 +301,7 @@ fn validate(
     no_duplicate(&p.cipher_suites, Algorithm::Cipher)?;
     no_duplicate(&p.kx_groups, Algorithm::Kx)?;
     let schemes = scheme_set(&p.signature_schemes)?;
+    no_refused_curve(p)?;
     for v in &p.versions {
         available(Algorithm::Protocol(*v))?;
     }
@@ -279,7 +319,8 @@ fn validate(
 
 /// A provider carrying exactly `p`. It refuses, in this order: an empty version, group or scheme
 /// list; a duplicate entry in any list, naming the first one found in versions, suites, groups,
-/// then schemes; an unavailable algorithm; and a suite list left empty once suites of unlisted
+/// then schemes; a group, then a scheme, that `refuse_256_bit_curves` refuses
+/// (`PolicyRefusesCurve`); an unavailable algorithm; and a suite list left empty once suites of unlisted
 /// versions are dropped; then, for each listed version in policy order, a version with no suite,
 /// no group usable at it, or no scheme a suite at it can sign with, checked in that order
 /// (`PolicyVersionUnusable`). A key loaded through its key provider signs only with a scheme in
@@ -320,7 +361,7 @@ pub fn crypto_provider(p: &Policy) -> Result<CryptoProvider, CryptoError> {
             return Err(refuse(Family::SignatureScheme));
         }
     }
-    let tables = tables_for_rule(&schemes, p.peer_certificate_rule)?;
+    let tables = tables_for_rule(&schemes, p.peer_certificate_rule, p.refuse_256_bit_curves)?;
     Ok(CryptoProvider {
         cipher_suites: suites,
         kx_groups: p
@@ -678,6 +719,7 @@ struct VerifierConfig {
     expiration: webpki::ExpirationPolicy,
     algorithms: WebPkiSupportedAlgorithms,
     identity: PeerVerifierIdentity,
+    refuse_256_bit_curves: bool,
     peer_identity: Option<Arc<dyn PeerIdentity>>,
 }
 
@@ -692,6 +734,7 @@ impl VerifierConfig {
             expiration: webpki::ExpirationPolicy::Ignore,
             algorithms: provider.signature_verification_algorithms,
             identity: identity(p)?,
+            refuse_256_bit_curves: p.refuse_256_bit_curves,
             peer_identity: None,
         })
     }
@@ -721,19 +764,24 @@ struct ProfileVerifier {
 }
 
 fn identity(p: &Policy) -> Result<PeerVerifierIdentity, CryptoError> {
+    let handshake_schemes = scheme_set(&p.signature_schemes)?.bits;
+    no_refused_curve(p)?;
     Ok(PeerVerifierIdentity::Owned {
         rule: p.peer_certificate_rule,
-        handshake_schemes: scheme_set(&p.signature_schemes)?.bits,
+        handshake_schemes,
     })
 }
 
-fn compatible(p: &Policy, actual: PeerVerifierIdentity) -> Result<(), CryptoError> {
-    let expected = identity(p)?;
+fn compatible(p: &Policy, verifier: &VerifierConfig) -> Result<(), CryptoError> {
+    let (expected, actual) = (identity(p)?, verifier.identity);
     if p.peer_certificate_rule.is_none() || expected != actual {
         return Err(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
             expected,
             actual,
         }));
+    }
+    if p.refuse_256_bit_curves != verifier.refuse_256_bit_curves {
+        return Err(CryptoError::Tls(TlsError::PeerVerifierCurves));
     }
     Ok(())
 }
@@ -898,7 +946,7 @@ impl ProfileVerifier {
     }
 }
 
-/// An owned server-certificate verifier bound to its rule and handshake schemes.
+/// An owned server-certificate verifier bound to its rule, handshake schemes and `refuse_256_bit_curves`.
 #[derive(Debug)]
 pub struct ServerVerifierHandle {
     verifier: ProfileServerVerifier,
@@ -979,7 +1027,7 @@ impl ServerCertVerifier for ProfileServerVerifier {
     }
 }
 
-/// An owned client-certificate verifier bound to its rule and handshake schemes.
+/// An owned client-certificate verifier bound to its rule, handshake schemes and `refuse_256_bit_curves`.
 #[derive(Debug)]
 pub struct ClientVerifierHandle {
     verifier: ProfileClientVerifier,
@@ -1265,7 +1313,8 @@ impl From<Arc<dyn ClientCertVerifier>> for ClientVerifierInput {
     }
 }
 
-/// Completes a client builder with an owned verifier matching both rule and scheme set. Set the
+/// Completes a client builder with an owned verifier matching the policy's rule, scheme set and
+/// `refuse_256_bit_curves`. Set the
 /// built configuration's `kx_selector` to [`KEY_SHARES`]; [`assert_key_shares`] checks it.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
@@ -1277,7 +1326,7 @@ pub fn strict_client_builder(
 {
     let verifier = match verifier.into() {
         ServerVerifierInput::Owned(handle) => {
-            compatible(p, handle.verifier.0.config.identity)?;
+            compatible(p, &handle.verifier.0.config)?;
             handle
         }
         ServerVerifierInput::Opaque(_) => {
@@ -1296,7 +1345,8 @@ pub fn strict_client_builder(
     )
 }
 
-/// Completes a server builder with an owned verifier matching both rule and scheme set.
+/// Completes a server builder with an owned verifier matching the policy's rule, scheme set and
+/// `refuse_256_bit_curves`.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
 #[expect(clippy::disallowed_methods)]
@@ -1307,7 +1357,7 @@ pub fn strict_server_builder(
 {
     let verifier = match verifier.into() {
         ClientVerifierInput::Owned(handle) => {
-            compatible(p, handle.verifier.common.config.identity)?;
+            compatible(p, &handle.verifier.common.config)?;
             handle
         }
         ClientVerifierInput::Opaque(_) => {
@@ -1656,6 +1706,7 @@ mod tests {
     fn policy(versions: &[V], suites: &[C], kx: &[K], schemes: &[T]) -> Policy {
         Policy {
             peer_certificate_rule: None,
+            refuse_256_bit_curves: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: kx.to_vec(),
@@ -3972,6 +4023,7 @@ mod tests {
     fn lit(versions: &[V], suites: &[C], kx: &[K], schemes: &[T]) -> Policy {
         Policy {
             peer_certificate_rule: None,
+            refuse_256_bit_curves: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: kx.to_vec(),
@@ -4341,6 +4393,7 @@ mod tests {
                 let key = TableKey {
                     scheme_bits: set.bits,
                     rule: Some(rule),
+                    refuse_256_bit_curves: false,
                 };
                 let first = cached_tables(&mut cache, key, &set).unwrap();
                 let again = cached_tables(&mut cache, key, &scheme_set(&reverse).unwrap()).unwrap();
@@ -4373,6 +4426,7 @@ mod tests {
             TableKey {
                 scheme_bits: set.bits,
                 rule: Some(Cnsa1),
+                refuse_256_bit_curves: false,
             },
             &set,
         )
@@ -4382,6 +4436,7 @@ mod tests {
             TableKey {
                 scheme_bits: set.bits,
                 rule: Some(Preferred),
+                refuse_256_bit_curves: false,
             },
             &set,
         )
@@ -4393,7 +4448,8 @@ mod tests {
                 &mut cache,
                 TableKey {
                     scheme_bits: 0,
-                    rule: Some(Cnsa1)
+                    rule: Some(Cnsa1),
+                    refuse_256_bit_curves: false,
                 },
                 &empty
             )
@@ -4430,6 +4486,7 @@ mod tests {
                 TableKey {
                     scheme_bits: set.bits,
                     rule: None,
+                    refuse_256_bit_curves: false,
                 },
                 &set,
             )
@@ -4448,6 +4505,7 @@ mod tests {
                 TableKey {
                     scheme_bits: set.bits,
                     rule: None,
+                    refuse_256_bit_curves: false,
                 },
                 &set,
             )
@@ -4458,6 +4516,7 @@ mod tests {
                 TableKey {
                     scheme_bits: set.bits,
                     rule: None,
+                    refuse_256_bit_curves: false,
                 },
                 &set,
             )
@@ -4468,6 +4527,7 @@ mod tests {
                 TableKey {
                     scheme_bits: set.bits,
                     rule: None,
+                    refuse_256_bit_curves: false,
                 },
                 &set,
             )
@@ -4643,5 +4703,432 @@ mod tests {
         let r = crate::resolve(crate::Profile::Unrestricted, crate::Options::default()).unwrap();
         let key = CertificateKey::generate(&r, S::Ed25519).unwrap();
         assert_eq!(format!("{key:?}"), "CertificateKey(ed25519, ..)");
+    }
+
+    fn curves(refuse: bool, versions: &[V]) -> Policy {
+        let mut options = crate::Options::default();
+        options.refuse_256_bit_curves = refuse;
+        let mut p = crate::resolve(crate::Profile::Unrestricted, options)
+            .unwrap()
+            .tls;
+        p.versions = versions.to_vec();
+        p
+    }
+
+    /// `checked` presents its chain to a peer on `p`; the other side holds P-384 keys alone.
+    fn checked_by(
+        p: &Policy,
+        by_server: bool,
+        checked: &crate::test_support::PeerCertificatePki,
+    ) -> Result<(), (bool, rustls::Error)> {
+        let open = curves(false, &p.versions);
+        let other =
+            crate::test_support::peer_certificate_pki(S::EcdsaP384Sha384, None, S::EcdsaP384Sha384)
+                .unwrap();
+        let (client, server, client_pki, server_pki) = if by_server {
+            (&open, p, checked, &other)
+        } else {
+            (p, &open, &other, checked)
+        };
+        let client = client_builder(client)
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(
+                server_cert_verifier_builder(Arc::new(server_pki.roots.clone()), client)
+                    .unwrap()
+                    .build()
+                    .unwrap(),
+            )
+            .with_client_auth_cert(client_pki.chain.clone(), client_pki.key.clone_key())
+            .unwrap();
+        let server = server_builder(server)
+            .unwrap()
+            .with_client_cert_verifier(
+                client_cert_verifier_builder(Arc::new(client_pki.roots.clone()), server)
+                    .unwrap()
+                    .build()
+                    .unwrap(),
+            )
+            .with_single_cert(server_pki.chain.clone(), server_pki.key.clone_key())
+            .unwrap();
+        crate::test_support::drive_typed(client, server)
+    }
+
+    #[test]
+    fn a_policy_refusing_256_bit_curves_refuses_them_anywhere_in_a_peers_path() {
+        use rustls::CertificateError as E;
+        use rustls::pki_types::alg_id;
+        let p384 = S::EcdsaP384Sha384;
+        for v in [V::Tls12, V::Tls13] {
+            for (root, intermediate) in [
+                (S::EcdsaP256Sha256, None),
+                (S::EcdsaP256Sha256, Some(p384)),
+                (p384, Some(S::EcdsaP256Sha256)),
+                (S::Ed25519, None),
+                (S::Ed25519, Some(p384)),
+                (p384, Some(S::Ed25519)),
+                (p384, None),
+                (p384, Some(p384)),
+                (S::EcdsaP521Sha384, None),
+            ] {
+                let pki =
+                    crate::test_support::peer_certificate_pki(root, intermediate, p384).unwrap();
+                let case = format!("{v:?} {root} {intermediate:?}");
+                let signers = [Some(root), intermediate];
+                for by_server in [false, true] {
+                    let off = checked_by(&curves(false, &[v]), by_server, &pki);
+                    if signers.contains(&Some(S::Ed25519)) && crate::MODULE == STATIC_3X {
+                        assert!(off.is_err(), "{case}");
+                    } else {
+                        assert_eq!(off, Ok(()), "{case}");
+                    }
+                    let on = checked_by(&curves(true, &[v]), by_server, &pki);
+                    if signers.contains(&Some(S::EcdsaP256Sha256)) {
+                        let Err((
+                            detected_by_server,
+                            rustls::Error::InvalidCertificate(
+                                E::UnsupportedSignatureAlgorithmForPublicKeyContext {
+                                    public_key_algorithm_id,
+                                    ..
+                                },
+                            ),
+                        )) = on
+                        else {
+                            panic!("{case}: {on:?}");
+                        };
+                        assert_eq!(detected_by_server, by_server, "{case}");
+                        assert_eq!(public_key_algorithm_id, alg_id::ECDSA_P256.as_ref());
+                    } else if signers.contains(&Some(S::Ed25519)) {
+                        let Err((
+                            detected_by_server,
+                            rustls::Error::InvalidCertificate(
+                                E::UnsupportedSignatureAlgorithmContext {
+                                    signature_algorithm_id,
+                                    ..
+                                },
+                            ),
+                        )) = on
+                        else {
+                            panic!("{case}: {on:?}");
+                        };
+                        assert_eq!(detected_by_server, by_server, "{case}");
+                        assert_eq!(signature_algorithm_id, alg_id::ED25519.as_ref());
+                    } else {
+                        assert_eq!(on, Ok(()), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_policy_refusing_256_bit_curves_refuses_a_peer_key_on_one() {
+        for (v, no_scheme) in [
+            (
+                V::Tls12,
+                rustls::Error::General("incompatible signing key".into()),
+            ),
+            (
+                V::Tls13,
+                rustls::Error::PeerIncompatible(
+                    rustls::PeerIncompatible::NoSignatureSchemesInCommon,
+                ),
+            ),
+        ] {
+            for leaf in [S::EcdsaP256Sha256, S::Ed25519] {
+                let pki = crate::test_support::peer_certificate_pki(S::EcdsaP384Sha384, None, leaf)
+                    .unwrap();
+                for (by_server, want) in [
+                    (false, no_scheme.clone()),
+                    (true, rustls::Error::NoCertificatesPresented),
+                ] {
+                    assert_eq!(
+                        checked_by(&curves(false, &[v]), by_server, &pki),
+                        Ok(()),
+                        "{v:?} {leaf}"
+                    );
+                    assert_eq!(
+                        checked_by(&curves(true, &[v]), by_server, &pki),
+                        Err((true, want)),
+                        "{v:?} {leaf} {by_server}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tls12_signature_by_a_p256_key_under_a_larger_curves_scheme_is_refused_too() {
+        use rustls::internal::msgs::codec::{Codec, Reader};
+        use rustls::server::danger::ClientCertVerifier;
+        struct Key(Vec<u8>);
+        impl rcgen::PublicKeyData for Key {
+            fn der_bytes(&self) -> &[u8] {
+                &self.0
+            }
+            fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+                &rcgen::PKCS_ECDSA_P256_SHA256
+            }
+        }
+        let unhex = |s: &str| {
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect::<Vec<u8>>()
+        };
+        let ca = crate::test_support::key_pair(S::EcdsaP384Sha384).unwrap();
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(params.self_signed(&ca).unwrap().der().clone())
+            .unwrap();
+        let roots = Arc::new(roots);
+        let issuer = rcgen::Issuer::new(params, &ca);
+        for (scheme, key, signature) in [
+            (
+                T::EcdsaNistp384Sha384,
+                "040830952e09e8818559d7f8333806150d73013fb9a8cbfaafa59f939a2bcf1429e3b1dcb15a4cb3286e3906d4d6903aa39c8cbcfb2bee36adb3c71205056c4139",
+                "3045022100a82baacfff74106f46413e86204feb6ee68c1d9aad1a90a337faa43c6def913f02204f0924eaada6c199d7587405a267421df4720ab302f8c022f04b38a8a3a6a2fb",
+            ),
+            (
+                T::EcdsaNistp521Sha512,
+                "0436c51ead31e96daa81094ebdd255d17ea243896de3408edf967417215b759f88798e957f72f92556a7e309329d5774f6d0709d8ff94d30bfc3bbd36df1d40544",
+                "30460221009826fa37d5217e778bc8da7589485540a789b3f4604b9fb4273b667e2402eb3d022100ade4349c33459c20cd127cbdc0fc1058da5af16f943a3e1ea379d5db7ff008e6",
+            ),
+        ] {
+            let leaf = rcgen::CertificateParams::new(vec!["localhost".into()])
+                .unwrap()
+                .signed_by(&Key(unhex(key)), &issuer)
+                .unwrap();
+            let signature = unhex(signature);
+            let mut wire = scheme.iana().to_be_bytes().to_vec();
+            wire.extend(u16::try_from(signature.len()).unwrap().to_be_bytes());
+            wire.extend(signature);
+            let dss = rustls::DigitallySignedStruct::read(&mut Reader::init(&wire)).unwrap();
+            for refuse in [false, true] {
+                let p = curves(refuse, &[V::Tls12]);
+                let server = server_cert_verifier_builder(roots.clone(), &p)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let client = client_cert_verifier_builder(roots.clone(), &p)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                for got in [
+                    server.verify_tls12_signature(b"m", leaf.der(), &dss),
+                    client.verify_tls12_signature(b"m", leaf.der(), &dss),
+                ] {
+                    if refuse {
+                        assert!(
+                            matches!(
+                                got,
+                                Err(rustls::Error::InvalidCertificate(
+                                    rustls::CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. }
+                                ))
+                            ),
+                            "{scheme:?} {got:?}"
+                        );
+                    } else {
+                        assert!(got.is_ok(), "{scheme:?} {got:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn refusing_256_bit_curves_drops_only_their_verifiers_from_a_provider() {
+        use rustls::pki_types::alg_id;
+        let kept = |v: &[&'static dyn rustls::pki_types::SignatureVerificationAlgorithm]| {
+            v.iter()
+                .filter(|a| ![alg_id::ECDSA_P256, alg_id::ED25519].contains(&a.public_key_alg_id()))
+                .map(|a| std::ptr::from_ref(*a).cast::<()>())
+                .collect::<Vec<_>>()
+        };
+        let every = |v: &[&'static dyn rustls::pki_types::SignatureVerificationAlgorithm]| {
+            v.iter()
+                .map(|a| std::ptr::from_ref(*a).cast::<()>())
+                .collect::<Vec<_>>()
+        };
+        let mut compared = 0;
+        for &profile in crate::Profile::ALL {
+            for bits in 0..4u8 {
+                let mut options = crate::Options::default();
+                options.pq_key_exchange_required = bits & 1 != 0;
+                options.peer_certificates_match_profile = bits & 2 != 0;
+                let off = crate::resolve(profile, options);
+                options.refuse_256_bit_curves = true;
+                let (Ok(off), Ok(on)) = (off, crate::resolve(profile, options)) else {
+                    continue;
+                };
+                assert!(!off.tls.refuse_256_bit_curves);
+                assert!(on.tls.refuse_256_bit_curves);
+                let (a, b) = (
+                    crypto_provider(&off.tls).unwrap(),
+                    crypto_provider(&on.tls).unwrap(),
+                );
+                let (v, w) = (
+                    a.signature_verification_algorithms,
+                    b.signature_verification_algorithms,
+                );
+                assert_eq!(every(w.all), kept(v.all), "{profile} {options}");
+                assert_eq!(
+                    w.mapping.iter().map(|m| m.0).collect::<Vec<_>>(),
+                    on.tls
+                        .signature_schemes
+                        .iter()
+                        .map(|t| rustls_scheme(*t).unwrap())
+                        .collect::<Vec<_>>()
+                );
+                for (scheme, algorithms) in w.mapping {
+                    let before = v.mapping.iter().find(|m| m.0 == *scheme).unwrap().1;
+                    assert!(!algorithms.is_empty(), "{profile} {scheme:?}");
+                    assert_eq!(every(algorithms), kept(before), "{profile} {scheme:?}");
+                    assert_eq!(every(algorithms)[0], every(before)[0]);
+                }
+                assert_eq!(
+                    assert_provider_matches(&a, &on.tls),
+                    Err(CryptoError::PolicyDrift)
+                );
+                assert_eq!(
+                    assert_provider_matches(&b, &off.tls),
+                    Err(CryptoError::PolicyDrift)
+                );
+                assert_eq!(assert_provider_matches(&b, &on.tls), Ok(()));
+                assert_eq!(a.fips(), b.fips(), "{profile} {options}");
+                compared += 1;
+            }
+        }
+        assert!(compared > 0);
+    }
+
+    #[test]
+    fn a_policy_that_refuses_256_bit_curves_and_names_one_is_refused_where_it_enters() {
+        let base = Policy {
+            refuse_256_bit_curves: true,
+            signature_schemes: vec![T::EcdsaNistp384Sha384],
+            ..one13(K::Secp384r1)
+        };
+        assert!(crypto_provider(&base).is_ok());
+        let with = |ks: &[K], ts: &[T]| Policy {
+            kx_groups: [&[K::Secp384r1], ks].concat(),
+            signature_schemes: [&[T::EcdsaNistp384Sha384], ts].concat(),
+            ..base.clone()
+        };
+        let pki = crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384).unwrap();
+        let roots = Arc::new(pki.roots);
+        for (p, a) in [
+            (with(&[K::X25519], &[]), Algorithm::Kx(K::X25519)),
+            (with(&[K::Secp256r1], &[]), Algorithm::Kx(K::Secp256r1)),
+            (with(&[], &[T::Ed25519]), Algorithm::Scheme(T::Ed25519)),
+            (
+                with(&[], &[T::EcdsaNistp256Sha256]),
+                Algorithm::Scheme(T::EcdsaNistp256Sha256),
+            ),
+            (
+                with(&[K::Secp256r1], &[T::Ed25519]),
+                Algorithm::Kx(K::Secp256r1),
+            ),
+        ] {
+            let want = Some(CryptoError::PolicyRefusesCurve(a));
+            assert_eq!(crypto_provider(&p).err(), want);
+            assert_eq!(client_builder(&p).err(), want);
+            assert_eq!(server_builder(&p).err(), want);
+            assert_eq!(install_default(&p).err(), want);
+            assert_eq!(
+                assert_provider_matches(&crypto_provider(&base).unwrap(), &p).err(),
+                want
+            );
+            assert_eq!(server_cert_verifier_builder(roots.clone(), &p).err(), want);
+            assert_eq!(client_cert_verifier_builder(roots.clone(), &p).err(), want);
+            let ruled = |p: &Policy, refuse| Policy {
+                peer_certificate_rule: Some(crate::PeerCertificateRuleId::Cnsa1),
+                refuse_256_bit_curves: refuse,
+                ..p.clone()
+            };
+            let (completion, built) = (ruled(&p, true), ruled(&p, false));
+            let server = server_cert_verifier_builder(roots.clone(), &built)
+                .unwrap()
+                .build()
+                .unwrap();
+            let client = client_cert_verifier_builder(roots.clone(), &built)
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(strict_client_builder(&completion, server).err(), want);
+            assert_eq!(strict_server_builder(&completion, client).err(), want);
+            let der = PrivateKeyDer::Pkcs8(b"not a key".to_vec().into());
+            assert_eq!(load_private_key(&p, der).err(), want);
+            assert_eq!(
+                validate(&p, |a| Err(CryptoError::Unavailable(a))).err(),
+                want
+            );
+        }
+        assert_eq!(
+            crypto_provider(&with(&[K::X25519], &[T::Ed25519, T::Ed25519])).err(),
+            Some(CryptoError::PolicyDuplicate(Algorithm::Scheme(T::Ed25519)))
+        );
+        for hybrid in [K::X25519MlKem768, K::Secp256r1MlKem768] {
+            assert!(crypto_provider(&with(&[hybrid], &[])).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_strict_builder_refuses_a_verifier_that_differs_on_256_bit_curves() {
+        let pki = crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384).unwrap();
+        let roots = Arc::new(pki.roots);
+        let policies = [false, true].map(|refuse| Policy {
+            peer_certificate_rule: Some(crate::PeerCertificateRuleId::Cnsa1),
+            refuse_256_bit_curves: refuse,
+            signature_schemes: vec![T::EcdsaNistp384Sha384],
+            ..one13(K::Secp384r1)
+        });
+        for completion in &policies {
+            for built in &policies {
+                let want =
+                    (completion != built).then_some(CryptoError::Tls(TlsError::PeerVerifierCurves));
+                let server = server_cert_verifier_builder(roots.clone(), built)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let client = client_cert_verifier_builder(roots.clone(), built)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                assert_eq!(strict_client_builder(completion, server).err(), want);
+                assert_eq!(strict_server_builder(completion, client).err(), want);
+            }
+        }
+    }
+
+    #[test]
+    fn refusing_256_bit_curves_keeps_a_hybrid_and_sends_no_x25519_share_beside_it() {
+        use rustls::client::KeyShareSelection as Sel;
+        for (refuse, want) in [
+            (false, Sel::new().with(0).with(1)),
+            (true, Sel::new().with(0)),
+        ] {
+            let mut p = curves(refuse, &[V::Tls13]);
+            p.kx_groups
+                .retain(|k| matches!(k, K::X25519MlKem768 | K::X25519));
+            assert_eq!(p.kx_groups[0], K::X25519MlKem768);
+            let provider = crypto_provider(&p).unwrap();
+            assert_eq!(
+                KEY_SHARES.select_key_shares(None, &provider.kx_groups),
+                want
+            );
+        }
+        let n = handshake(
+            &Policy {
+                kx_groups: vec![K::X25519MlKem768],
+                ..curves(true, &[V::Tls13])
+            },
+            &curves(false, &[V::Tls13]),
+            S::EcdsaP384Sha384,
+        )
+        .unwrap();
+        assert_eq!(n.kx, K::X25519MlKem768);
     }
 }

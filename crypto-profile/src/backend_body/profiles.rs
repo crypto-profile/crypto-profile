@@ -38,6 +38,7 @@ pub fn resolve(profile: Profile, options: Options) -> Result<Resolved, CryptoErr
             peer_certificate_rule: options
                 .peer_certificates_match_profile
                 .then(|| crypto_profile::peer_certificate_rule(profile).id),
+            refuse_256_bit_curves: options.refuse_256_bit_curves,
             versions: s.versions,
             cipher_suites: s.cipher_suites,
             kx_groups: s.kx_groups,
@@ -505,6 +506,7 @@ mod tests {
             r.tls,
             Policy {
                 peer_certificate_rule: None,
+                refuse_256_bit_curves: false,
                 versions: vec![V::Tls13],
                 cipher_suites: vec![C::Tls13Aes256GcmSha384],
                 kx_groups: vec![K::MlKem1024],
@@ -810,6 +812,7 @@ mod tests {
             options: Options::default(),
             tls: Policy {
                 peer_certificate_rule: None,
+                refuse_256_bit_curves: false,
                 versions: vec![],
                 cipher_suites: vec![],
                 kx_groups: vec![],

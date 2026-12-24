@@ -178,6 +178,13 @@ pub struct Options {
     /// but P-384, for key agreement or ECDSA, and does not widen `cnsa1`'s AEADs beyond AES-256-GCM
     /// or its TLS key algorithms. Off by default.
     pub cnsa1_unclassified_nss: bool,
+    /// Refuse P-256, X25519 and Ed25519 under any profile, as a precaution: no profile's text asks
+    /// for it, and no break of these curves is published. It removes them from key exchange, TLS
+    /// and other signatures, TLS keys and key agreement, and refuses a TLS peer whose certificate
+    /// key is on one of them, or whose certification path carries a signature by such a key, the
+    /// trust anchor's included. Hybrid groups stay, because ML-KEM protects them too. Decision
+    /// 0023 names what it does not reach. Off by default.
+    pub refuse_256_bit_curves: bool,
 }
 
 impl fmt::Display for Options {
@@ -192,6 +199,7 @@ impl fmt::Display for Options {
                 "peer certificates match profile",
             ),
             (self.cnsa1_unclassified_nss, "cnsa1 UNCLASSIFIED NSS"),
+            (self.refuse_256_bit_curves, "256-bit curves refused"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -1033,7 +1041,7 @@ fn keep<X: Copy>(items: &[X], mut wanted: impl FnMut(X) -> bool) -> Vec<X> {
 
 /// The backend-independent half of a backend's `resolve`: `profile`'s lists, narrowed by
 /// `options`; `pq_key_exchange_required` also removes TLS 1.2, its suites and the RSA PKCS#1 v1.5
-/// handshake schemes. Records entries the module line lacks in [`Selection::excluded`], then
+/// handshake schemes, and `refuse_256_bit_curves` removes P-256, X25519 and Ed25519. Records entries the module line lacks in [`Selection::excluded`], then
 /// refuses a family left empty with [`CryptoError::EmptyProfile`]. Both use versions, suites,
 /// groups, schemes and keys order, preserving preference order. Approval is a separate check.
 pub fn select(
@@ -1053,9 +1061,14 @@ fn select_spec(
     let pq = options.pq_key_exchange_required;
     let versions = keep(spec.versions, |v| !(pq && v == V::Tls12));
     let cipher_suites = keep(spec.cipher_suites, |c| versions.contains(&c.version()));
-    let kx_groups = keep(spec.kx_groups, |k| !pq || k.is_post_quantum());
-    let signature_schemes = keep(spec.signature_schemes, |t| !(pq && is_tls12_only(t)));
-    let key_algorithms = spec.key_algorithms.to_vec();
+    let refused = options.refuse_256_bit_curves;
+    let kx_groups = keep(spec.kx_groups, |k| {
+        (!pq || k.is_post_quantum()) && !(refused && k.is_256_bit_curve())
+    });
+    let signature_schemes = keep(spec.signature_schemes, |t| {
+        !(pq && is_tls12_only(t)) && !(refused && t.is_256_bit_curve())
+    });
+    let key_algorithms = keep(spec.key_algorithms, |s| !(refused && s.is_256_bit_curve()));
     let mut excluded = Vec::new();
     let mut available = |a| {
         let on = capability(module, a).available;
@@ -1152,6 +1165,10 @@ fn select_admitted_with(
     let mut aeads = spec.aeads.to_vec();
     let mut kems = spec.kems.to_vec();
     let mut kem_direct = spec.kem_direct.to_vec();
+    if options.refuse_256_bit_curves {
+        key_agreements.retain(|a| !a.is_256_bit_curve());
+        signatures.retain(|s| !s.is_256_bit_curve());
+    }
     let mut excluded = Vec::new();
     retain_available(&mut macs, Algorithm::Mac, &available, &mut excluded);
     retain_available(&mut kdfs, Algorithm::Kdf, &available, &mut excluded);
@@ -1360,6 +1377,7 @@ mod tests {
         peer_certificates_match_profile: false,
         pq_key_exchange_required: true,
         cnsa1_unclassified_nss: false,
+        refuse_256_bit_curves: false,
     };
     const PKCS1: [TlsSignatureScheme; 3] = [
         TlsSignatureScheme::RsaPkcs1Sha256,
@@ -1869,6 +1887,7 @@ mod tests {
                 peer_certificates_match_profile: false,
                 pq_key_exchange_required: false,
                 cnsa1_unclassified_nss: false,
+                refuse_256_bit_curves: false,
             }
         );
         assert_eq!(Options::default().to_string(), "no options");
@@ -1877,6 +1896,7 @@ mod tests {
                 peer_certificates_match_profile: false,
                 pq_key_exchange_required: true,
                 cnsa1_unclassified_nss: false,
+                refuse_256_bit_curves: false,
             }
             .to_string(),
             "post-quantum key exchange required"
@@ -1898,6 +1918,7 @@ mod tests {
                 pq_key_exchange_required: pq,
                 peer_certificates_match_profile: peer,
                 cnsa1_unclassified_nss: false,
+                refuse_256_bit_curves: false,
             };
             assert_eq!(options.to_string(), display);
             for &profile in Profile::ALL {
@@ -1933,6 +1954,99 @@ mod tests {
     }
 
     #[test]
+    fn refusing_256_bit_curves_removes_exactly_those_and_reports_none_as_excluded() {
+        use KeyAgreementAlgorithm as A;
+        use KxGroup as K;
+        use SignatureAlgorithm as S;
+        use TlsSignatureScheme as T;
+        fn less<X: Copy + PartialEq>(xs: &[X], gone: &[X]) -> Vec<X> {
+            xs.iter().copied().filter(|x| !gone.contains(x)).collect()
+        }
+        let refused = |xs: &[Algorithm]| {
+            xs.iter().any(|a| {
+                matches!(
+                    a,
+                    Algorithm::Kx(K::Secp256r1 | K::X25519)
+                        | Algorithm::Scheme(T::EcdsaNistp256Sha256 | T::Ed25519)
+                        | Algorithm::Signature(S::EcdsaP256Sha256 | S::Ed25519)
+                        | Algorithm::KeyAgreement(A::EcdhP256 | A::X25519)
+                )
+            })
+        };
+        for &p in Profile::ALL {
+            for module in [M3S, M4S] {
+                for bits in 0..8u8 {
+                    let off = Options {
+                        pq_key_exchange_required: bits & 1 != 0,
+                        peer_certificates_match_profile: bits & 2 != 0,
+                        cnsa1_unclassified_nss: bits & 4 != 0,
+                        refuse_256_bit_curves: false,
+                    };
+                    let on = Options {
+                        refuse_256_bit_curves: true,
+                        ..off
+                    };
+                    match (select(p, off, module), select(p, on, module)) {
+                        (Ok(off), Ok(on)) => {
+                            assert!(!refused(&on.excluded), "{p}");
+                            assert_eq!(
+                                on,
+                                Selection {
+                                    kx_groups: less(&off.kx_groups, &[K::Secp256r1, K::X25519]),
+                                    signature_schemes: less(
+                                        &off.signature_schemes,
+                                        &[T::EcdsaNistp256Sha256, T::Ed25519]
+                                    ),
+                                    key_algorithms: less(
+                                        &off.key_algorithms,
+                                        &[S::EcdsaP256Sha256, S::Ed25519]
+                                    ),
+                                    ..off
+                                },
+                                "{p}"
+                            );
+                        }
+                        (
+                            Err(CryptoError::EmptyProfile { category: a, .. }),
+                            Err(CryptoError::EmptyProfile { category: b, .. }),
+                        ) => assert_eq!(a, b, "{p}"),
+                        (off, on) => panic!("{p}: {off:?} {on:?}"),
+                    }
+                    let (off, on) = (
+                        select_admitted(p, off, module),
+                        select_admitted(p, on, module),
+                    );
+                    assert!(!refused(&on.excluded), "{p}");
+                    assert_eq!(
+                        on,
+                        AdmittedSelection {
+                            key_agreements: less(&off.key_agreements, &[A::EcdhP256, A::X25519]),
+                            signatures: less(&off.signatures, &[S::EcdsaP256Sha256, S::Ed25519]),
+                            ..off
+                        },
+                        "{p}"
+                    );
+                }
+            }
+        }
+        let on = Options {
+            refuse_256_bit_curves: true,
+            ..Options::default()
+        };
+        assert_eq!(on.to_string(), "256-bit curves refused");
+        assert_eq!(
+            select(Profile::Unrestricted, on, M4S).unwrap().kx_groups,
+            [
+                K::MlKem1024,
+                K::Secp384r1MlKem1024,
+                K::X25519MlKem768,
+                K::Secp256r1MlKem768,
+                K::Secp384r1
+            ]
+        );
+    }
+
+    #[test]
     fn cnsa1_unclassified_nss_names_itself_and_leaves_tls_selection_alone() {
         let on = Options {
             cnsa1_unclassified_nss: true,
@@ -1944,6 +2058,7 @@ mod tests {
                 pq_key_exchange_required: true,
                 peer_certificates_match_profile: true,
                 cnsa1_unclassified_nss: true,
+                refuse_256_bit_curves: false,
             }
             .to_string(),
             "post-quantum key exchange required, peer certificates match profile, cnsa1 UNCLASSIFIED NSS"

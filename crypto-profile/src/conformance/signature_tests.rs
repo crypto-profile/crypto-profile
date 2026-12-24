@@ -227,9 +227,19 @@ macro_rules! __conformance_signature_tests {
         fn conformance_signature_refusal_matrix() {
             let keys = fixtures();
             for &(p, off, on) in SIGNATURE_GOLDEN {
-                for (unclassified, golden) in [(false, off), (true, on)] {
+                for (unclassified, golden, refuse) in [
+                    (false, off, false),
+                    (true, on, false),
+                    (false, off, true),
+                    (true, on, true),
+                ] {
                     let mut o = Options::default();
                     o.cnsa1_unclassified_nss = unclassified;
+                    o.refuse_256_bit_curves = refuse;
+                    let mut golden = golden.to_vec();
+                    if refuse {
+                        golden.retain(|s| ![S::EcdsaP256Sha256, S::Ed25519].contains(s));
+                    }
                     let a = admit(p, o);
                     for f in &keys {
                         let s = f.algorithm;

@@ -855,6 +855,7 @@ mod tests {
         peer_certificates_match_profile: false,
         pq_key_exchange_required: true,
         cnsa1_unclassified_nss: false,
+        refuse_256_bit_curves: false,
     };
 
     type Lists = (
@@ -890,6 +891,7 @@ mod tests {
                         peer_certificates_match_profile: false,
                         pq_key_exchange_required: pq,
                         cnsa1_unclassified_nss: false,
+                        refuse_256_bit_curves: false,
                     };
                     let got: Result<Lists, CryptoError> = select(p, o, m).map(|s| {
                         (

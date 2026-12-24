@@ -94,6 +94,8 @@ pub enum TlsError {
         /// The supplied verifier's identity.
         actual: PeerVerifierIdentity,
     },
+    /// The completion policy and verifier differ on refusing 256-bit elliptic curves.
+    PeerVerifierCurves,
     /// A peer certificate failed its profile's certificate rule.
     PeerCertificate {
         /// The governing profile.
@@ -120,6 +122,9 @@ impl fmt::Display for TlsError {
                     "the peer verifier {actual:?} is incompatible with {expected:?}"
                 )
             }
+            Self::PeerVerifierCurves => {
+                f.write_str("the peer verifier and the policy differ on refusing 256-bit curves")
+            }
             Self::StrictBuilderRequired { entry_point } => {
                 write!(f, "the peer certificate rule requires tls::{entry_point}")
             }
@@ -135,6 +140,7 @@ impl std::error::Error for TlsError {
         match self {
             Self::PeerCertificate { violation, .. } => Some(violation),
             Self::IncompatiblePeerVerifier { .. }
+            | Self::PeerVerifierCurves
             | Self::StrictBuilderRequired { .. }
             | Self::ProtocolVersions
             | Self::PrivateKey
@@ -154,6 +160,8 @@ pub enum CryptoError {
     PolicyEmpty(Family),
     /// A TLS policy names this algorithm more than once.
     PolicyDuplicate(Algorithm),
+    /// A TLS policy that refuses 256-bit elliptic curves names one.
+    PolicyRefusesCurve(Algorithm),
     /// A provider does not carry exactly a policy's algorithms.
     PolicyDrift,
     /// A client configuration's key-share selector is not `tls::KEY_SHARES`.
@@ -397,6 +405,9 @@ impl fmt::Display for CryptoError {
             }
             CryptoError::PolicyEmpty(fam) => write!(f, "the TLS policy names no {fam:?}"),
             CryptoError::PolicyDuplicate(a) => write!(f, "the TLS policy names {a:?} twice"),
+            CryptoError::PolicyRefusesCurve(a) => {
+                write!(f, "the TLS policy refuses 256-bit curves but names {a:?}")
+            }
             CryptoError::PolicyVersionUnusable { version, family } => write!(
                 f,
                 "the TLS policy lists {version:?} but names no {family:?} usable with it"
@@ -650,6 +661,14 @@ mod tests {
             "the TLS policy names Scheme(Ed25519) twice"
         );
         assert_eq!(
+            CryptoError::PolicyRefusesCurve(Algorithm::Kx(KxGroup::X25519)).to_string(),
+            "the TLS policy refuses 256-bit curves but names Kx(X25519)"
+        );
+        assert_eq!(
+            TlsError::PeerVerifierCurves.to_string(),
+            "the peer verifier and the policy differ on refusing 256-bit curves"
+        );
+        assert_eq!(
             CryptoError::Csr(CsrError::InvalidName).to_string(),
             "the certificate signing request failed: InvalidName"
         );
@@ -665,6 +684,7 @@ mod tests {
             pq_key_exchange_required: true,
             peer_certificates_match_profile: false,
             cnsa1_unclassified_nss: false,
+            refuse_256_bit_curves: false,
         };
         let table: [(CryptoError, &str); 29] = [
             (

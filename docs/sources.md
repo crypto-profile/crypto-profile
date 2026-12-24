@@ -34,6 +34,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 |---|---|---|---|---|---|
 | TR-02102-1, Cryptographic Mechanisms: Recommendations and Key Lengths | BSI | Version 2026-01 (23 January 2026) | <https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-1.pdf?__blob=publicationFile> | `bsi` (HMAC: §5.2, Tables 4.1 and 5.2; HKDF: Table B.1 and §B.1.1, p. 73; hashing: Table 4.1, p. 47); signatures (§1.5, p. 22; Tables 5.3 and 5.4, pp. 51-52; §5.3.1, p. 52, also the RSA exponent of the `bsi` peer certificate rule; §5.3.4, p. 54; Table B.3, p. 75; §2.1, p. 28); ML-KEM (§2, p. 26; §2.4.3, Table 2.7, p. 38), `docs/profiles.md` section 16; RSA-OAEP (Table 2.2, p. 30; §2.3.2 and Table 2.4, p. 33; Remark 2.1, p. 27; Table 4.1, p. 47), `docs/profiles.md` section 17 | `f601cdf25c000b431573a307a3c125f3c51d301897089e7e63dde0449367a62a` |
 | TR-02102-2, Use of Transport Layer Security (TLS) | BSI | Version 2026-01 (27 January 2026) | <https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-2.pdf?__blob=publicationFile> | `bsi` | `a7f55c3403d45719287415d2698bf51e629aafe841e2e9867e8afe8749d238e5` |
+| Notice on replacing 256-bit elliptic curves (German) | BSI | 15 December 2026, updated 18 December 2026 | <https://www.bsi.bund.de/DE/Service-Navi/Presse/Alle-Meldungen-News/Meldungen/2026/KI-Modelle_Kryptografie_261215.html> | [decision 0023](decisions/0023-refusing-256-bit-curves.md) (context only; no profile follows it) | —¹ |
 
 ## United Kingdom
 
@@ -93,6 +94,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 | CMVP certificate #4282 (FIPS 140-2, historical) | NIST CMVP | Fetched 2026-10-28 | <https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4282> | `fips1402` sunset evidence | `d9063d075521fdefc41ad6d3091d797dee493c78431afbc0ac5b5b41e4fdae85` |
 | CMVP certificate #4407 (FIPS 140-2, historical) | NIST CMVP | Fetched 2026-10-28 | <https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4407> | `fips1402` sunset evidence | `26576e21da66586903f9f04b232fe85cd6b6343d689f36fdb5002734a1e56e21` |
 | CMVP certificate #4566 (FIPS 140-2, historical) | NIST CMVP | Fetched 2026-10-28 | <https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4566> | `fips1402` sunset evidence | `9c8b50de09963abcfa5c42c9c72a4735828011ba68a8bb87e7aa8fd21f88b6a4` |
+| NIST statement on the implications of recent research for cryptographic security | NIST | 3 December 2026 | <https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security> | [decision 0023](decisions/0023-refusing-256-bit-curves.md) (context only; no profile follows it) | —¹ |
 
 ## IETF
 
@@ -135,6 +137,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 |---|---|---|---|---|---|
 | SEC 1: Elliptic Curve Cryptography | SECG | Version 2.0, 21 May 2009 | <https://www.secg.org/sec1-v2.pdf> | `signature::verify` and `ecdh` (§2.3.3, uncompressed points) | `54687189af3de645756a30a801b596fd14c6566992c13bfd58eede399f324a89` |
 | ITU-T X.690, ASN.1 encoding rules: BER, CER and DER | ITU-T | 02/2021 | <https://www.itu.int/rec/T-REC-X.690-202102-I/en> | The strict PKCS#8 checks (§10 DER, §11.6 SET OF order) | `6ac799a2d1ebed36abe39c9eac3586185bfb7db679f801e737189d6fdb1bbd6c` |
+| Chrome Root Program notice on ECDSA P-256 CA keys, CCADB public list | Google Chrome | 4 December 2026 | <https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o> | [decision 0023](decisions/0023-refusing-256-bit-curves.md) (context only; no profile follows it) | —¹ |
 
 ## Interoperability
 

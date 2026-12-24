@@ -148,7 +148,7 @@ Exclusions and their reasons:
 
 The Annex B ¶1 table (pp. B-1 to B-2) lists, as general-purpose algorithms, AES with 256-bit keys, ML-KEM-1024, ML-DSA-87, and SHA-384 or SHA-512; as algorithms allowed in specific applications, LMS and XMSS for signatures of software and firmware, and SHA3-384 or SHA3-512 for internal hardware functionality only. `cnsa2` implements the table's entries that apply to TLS: ML-KEM-1024 for key establishment, ML-DSA-87 for handshake signatures and keys, and AES-256 with SHA-384 in its one suite. TLS 1.3 defines no cipher suite with SHA-512 (RFC 8446 §B.4), so the TLS lists do not use SHA-512; the HMAC, HKDF and hash lists do (sections 10, 11 and 14). **The TLS 1.3 mapping is the crate's.** No CNSA 2.0 TLS profile is published: CNSSP 15 says "RFC 9206 and RFC 9151 still apply for protocol guidance, but will need to be updated for CNSA 2.0 algorithms" (¶8a, footnote 1, p. 5). TLS 1.2 is excluded because its key exchange is ECDHE or FFDHE (RFC 8422, RFC 7919), and ML-KEM-1024 is the set's only key establishment. The post-quantum key-exchange option changes nothing.
 
-- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply. Turn it on to enforce the profile rule (section 9).
+- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply, less those `Options::refuse_256_bit_curves` removes. Turn it on to enforce the profile rule (section 9).
 
 ### `cnsa1`
 
@@ -168,7 +168,7 @@ The Annex B ¶1 table (pp. B-1 to B-2) lists, as general-purpose algorithms, AES
 
 What RFC 9151 names and the stack does not implement is in section 4 (item 2): RSA key transport in TLS, which §5.2 says MUST be supported for TLS 1.2 (outside TLS, `cnsa1` admits RSA-OAEP, section 17); and `TLS_RSA_WITH_AES_256_GCM_SHA384`, `TLS_DHE_RSA_WITH_AES_256_GCM_SHA384` and the ffdhe groups, which are options in "at least one of" lists (§6, §7). RFC 9151 makes Extended Master Secret a SHOULD (§6.1); rustls requires it on TLS 1.2 here, because a configuration built from `cnsa1` is FIPS-classified.
 
-- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply. Turn it on to enforce the profile rule (section 9).
+- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply, less those `Options::refuse_256_bit_curves` removes. Turn it on to enforce the profile rule (section 9).
 
 ### `bsi`
 
@@ -192,7 +192,7 @@ Exclusions and their reasons:
 
 TLS 1.2 is admitted to the end of 2031 (TR-02102-2 Table 2). The profile moves when BSI publishes a new edition.
 
-- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply. Turn it on to enforce the profile rule (section 9).
+- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply, less those `Options::refuse_256_bit_curves` removes. Turn it on to enforce the profile rule (section 9).
 
 ### `fips1403`
 
@@ -212,7 +212,7 @@ TLS 1.2 is admitted to the end of 2031 (TR-02102-2 Table 2). The profile moves w
 - **EcdsaP521Sha384:** FIPS 186-5 §6.1.1 (p. 21) says "A hash function that provides a lower security strength than is associated with the bit length of n shall not be used", and §6.4 (pp. 23-24) that it "ordinarily should not be used". The TLS key list keeps the key: a P-521 TLS key signs its handshakes with `ecdsa_secp521r1_sha512`, and SHA-384 names only its certificate request's signature. Outside TLS, `fips1403` refuses the pairing (section 15).
 - **Excluded:** X25519 on its own (IG C.K Resolution 5, p. 160); ChaCha20-Poly1305 (SP 800-140C r2 §6.1, which precludes every function the §6.2 list does not name; SP 800-52r2 §3.3.1.2); the Ed25519 scheme and key (SP 800-52r2 §3.2, p. 9, and Table 3-1, pp. 10-11, and Table 4-1, p. 34, name RSA and ECDSA certificates and signatures, not EdDSA; [decision 0018](decisions/0018-chain-verification-follows-capability.md)). Outside TLS, FIPS 186-5 governs and `fips1403` admits Ed25519 (section 15).
 - **ML-DSA-87 in TLS:** SP 800-52r2 predates FIPS 204 and names no ML-DSA; the scheme and key stay, as in `preferred` and `cnsa2` (decision 0018, residual 1).
-- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply. Turn it on to enforce the profile rule (section 9).
+- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply, less those `Options::refuse_256_bit_curves` removes. Turn it on to enforce the profile rule (section 9).
 
 ### `fips1402`
 
@@ -231,7 +231,7 @@ TLS 1.2 is admitted to the end of 2031 (TR-02102-2 Table 2). The profile moves w
 - **Signatures:** FIPS 186-4 (Annex A, p. 2), §§5.4–5.5 (pp. 23–24), Appendix D.1.2; SP 800-131A r2 Table 2 (p. 9). ECDSA keys, FIPS 186-4 §6.4 (pp. 29-30); RSA 2048 and 3072, FIPS 186-4 §5.1 (p. 22); RSA 4096, FIPS 140-2 IG A.14 (p. 221).
 - **EcdsaP521Sha384:** FIPS 186-4 §6.4 (p. 30) says a hash weaker than the curve "ordinarily should not be used"; its "shall not" sentence (§6.1.1, pp. 27-28) is in its domain-parameter text. `fips1402` admits the pairing, outside TLS too (section 15).
 - **Excluded:** ML-KEM and the hybrids (Annex A; Annex D items 12 and 13, which name SP 800-56C Revision 1 (April 2018) and the original SP 800-56C (November 2011), not the hybrid rule of Revision 2); X25519 (not in SP 800-56A r3 Table 24); Ed25519 and ML-DSA (Annex A); ChaCha20-Poly1305 (Annex A).
-- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply. Turn it on to enforce the profile rule (section 9).
+- **Peer certificates:** With `Options::peer_certificates_match_profile` off, the baseline chain algorithms apply, less those `Options::refuse_256_bit_curves` removes. Turn it on to enforce the profile rule (section 9).
 
 ## 4. Named residuals
 
@@ -275,10 +275,11 @@ TLS 1.2 is admitted to the end of 2031 (TR-02102-2 Table 2). The profile moves w
 38. **The ML-KEM operating environment and channel integrity are the integrator's (RM4, RM5).** #5596 §2.7 (p. 23) and #5595 §2.7 (p. 31) state, as RM4, that "the module shall not be operated in an operating environment that is using tools such as ptrace, gdb, strace, ftrace, systemtap, or userspace live patching", and, as RM5, that "channel integrity is the responsibility of the calling application". The crate controls neither: the host is the deployer's, and `kem` carries no channel. Neither is a `capability::handling` entry. Authenticate what a key derived from K protects, with a MAC or a signature the profile admits.
 39. **A server's group order does not decide the group.** rustls 0.23.49 picks, among the groups the client offers and the policy lists, the one rustls ranks highest: the ML-KEM and hybrid groups, then P-384, then P-256 and X25519. Ties go by the client's order. rustls 0.23.48 took the client's order alone. Every profile's list agrees with that ranking (test `every_profile_lists_its_groups_in_the_rustls_server_rank_order`), so a profile's order is respected across tiers, and within a tier the client decides. A hand-built `tls::Policy` whose order contradicts the ranking, such as `[Secp256r1, Secp384r1]`, is overridden on the server: with that policy on both sides, the handshake completes on P-384 after a HelloRetryRequest (test `a_server_takes_the_group_rustls_ranks_highest_over_both_sides_order`). Profile membership is enforced on both sides.
 40. **The module and aws-lc-rs leave copies of TLS secrets.** On both lines, the module's TLS 1.2 PRF leaves its last output block, which is master secret or key block, on the stack, and aws-lc-rs leaves the ChaCha20 QUIC header-protection key. On 3.x, the module's HKDF also leaves the TLS 1.3 extract secrets and the last block of each derived secret, and aws-lc-rs 1.17.4 leaves the secret HKDF salts and copies of the derived secrets, the Finished and PSK binder keys and the AES QUIC header-protection keys. The crate cannot reach those copies (`usage.md` section 11). The ECDHE shared secret is item 13's.
+41. **`Options::refuse_256_bit_curves` is a deployment's precaution, not part of any profile.** Off by default, it removes P-256, X25519 and Ed25519 from whatever a profile admits, in TLS and outside it, and refuses a TLS peer whose key, or whose verified path, needs a P-256 or Ed25519 verifier. No profile's text asks for it, and no break of these curves is published. `cnsa1` and `cnsa2` admit none of the three, so there it changes only which peer certificates are accepted. The hybrid groups stay. What it does not reach, such as a resumed session, is listed in [decision 0023](decisions/0023-refusing-256-bit-curves.md); [`usage.md`](usage.md) section 6 shows how to use it.
 
 ## 5. What a profile does not restrict
 
-- **Peer certificate keys and chain signatures, by default.** With `Options::peer_certificates_match_profile` off, the baseline verifier accepts its full certificate signature list, less what the build's module refuses: on the 3.x static build, an Ed25519 signature on a certificate is refused under every profile ([decision 0018](decisions/0018-chain-verification-follows-capability.md)). Turn the option on to enforce the selected profile’s leaf and chain rules (section 9). Handshake signature schemes are separate from certificate signatures.
+- **Peer certificate keys and chain signatures, by default.** With `Options::peer_certificates_match_profile` off, the baseline verifier accepts its full certificate signature list, less what the build's module refuses: on the 3.x static build, an Ed25519 signature on a certificate is refused under every profile ([decision 0018](decisions/0018-chain-verification-follows-capability.md)). Turn the option on to enforce the selected profile’s leaf and chain rules (section 9). `Options::refuse_256_bit_curves` removes P-256 and Ed25519 keys from that list by itself (section 4, item 41). Handshake signature schemes are separate from certificate signatures.
 - **The peer leaf’s key size and curve, by default.** The option checks these when enabled (section 4, item 1).
 - **A signing key built outside the profile's provider.** A key loaded through `tls::load_private_key`, `Resolved::certified_key` or the builder's own key loading signs only with the policy's schemes. A `rustls::sign::SigningKey` built any other way signs with whatever scheme rustls picks from the peer's offer and the key's type.
 - **The algorithm of a key passed to `tls::load_private_key` or a builder.** It is not checked against any profile; `Resolved::certified_key` checks it.
@@ -375,9 +376,9 @@ Without the option, `cnsa1` can accept a path that violates RFC 9151; such a con
 
 **Direct-rustls bypass:** Code driving rustls directly bypasses crate enforcement; `crypto_provider` alone does not enforce certificate rules. The crate makes consistent policy easy; adoption closes the gap.
 
-**Server resumption:** Never share server session storage or ticket keys between configurations enforcing a rule and configurations that do not, or between different rules. A resumed session skips certificate verification. Default stores are isolated. The same holds between configurations whose client verifiers carry different identity checks ([decision 0009](decisions/0009-peer-identity-check.md)).
+**Server resumption:** Never share server session storage or ticket keys between configurations enforcing a rule and configurations that do not, or between different rules. A resumed session skips certificate verification. Default stores are isolated. The same holds between configurations whose client verifiers carry different identity checks ([decision 0009](decisions/0009-peer-identity-check.md)), and between one with `Options::refuse_256_bit_curves` and one without, whether or not clients authenticate.
 
-**Selected-path alternative rejection:** If WebPKI selects a non-compliant path, the connection is refused even if a compliant alternative exists. No alternative path search weakens this fail-closed decision. CRL signatures use the baseline list, not the profile rule. Dual-signature and composite certificates are unsupported (IR 8547 §3.2).
+**Selected-path alternative rejection:** If WebPKI selects a non-compliant path, the connection is refused even if a compliant alternative exists. No alternative path search weakens this fail-closed decision. CRL signatures use the baseline list, not the profile rule; `Options::refuse_256_bit_curves` narrows that list. Dual-signature and composite certificates are unsupported (IR 8547 §3.2).
 
 ## 10. Message authentication
 

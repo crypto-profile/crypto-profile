@@ -98,10 +98,23 @@ macro_rules! __conformance_key_agreement_tests {
         #[test]
         fn conformance_key_agreement_refusal_matrix() {
             for &(p, admitted) in KEY_AGREEMENT_GOLDEN {
-                for unclassified in [false, true] {
+                for (unclassified, refuse) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
                     let mut o = Options::default();
                     o.cnsa1_unclassified_nss = unclassified;
+                    o.refuse_256_bit_curves = refuse;
                     let a = admit(p, o);
+                    let mut admitted = admitted.to_vec();
+                    if refuse {
+                        admitted.retain(|k| {
+                            ![
+                                KeyAgreementAlgorithm::EcdhP256,
+                                KeyAgreementAlgorithm::X25519,
+                            ]
+                            .contains(k)
+                        });
+                    }
                     assert_eq!(a.key_agreements(), admitted, "{p} {o}");
                     for &k in KeyAgreementAlgorithm::ALL {
                         let want = if admitted.contains(&k) {
