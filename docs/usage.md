@@ -151,10 +151,13 @@ Use the re-exported crate: `crypto_profile_awslc4::rustls`. Don't declare `rustl
 | `cipher_suites` | cipher suites; a suite whose version is not in `versions` is not offered |
 | `kx_groups` | key-exchange groups |
 | `signature_schemes` | the handshake signature schemes this side accepts from its peer, and those its own key signs with |
+| `peer_certificate_rule` | the peer-certificate rule, or none ("Peer certificate rules" below) |
+| `refuse_256_bit_curves` | refuse P-256, X25519 and Ed25519, in a peer's certificates too ("Refusing 256-bit curves" below) |
 
 `tls::crypto_provider(&Policy)` builds a provider carrying exactly the policy's suites and groups, in the policy's order, and its signature schemes in the order `TlsSignatureScheme::preference` gives (core), the order every profile lists them in: ML-DSA-87, ECDSA P-384, P-256 and P-521, Ed25519, RSA-PSS with SHA-384, SHA-512 and SHA-256, then RSA PKCS#1 v1.5 in the same hash order. Two policies naming the same schemes in different orders build the same provider. It refuses:
 - an empty `versions`, `kx_groups` or `signature_schemes` list, or a cipher-suite list left empty once suites of unlisted versions are dropped, with `CryptoError::PolicyEmpty(family)`;
 - a duplicate entry in any list, with `CryptoError::PolicyDuplicate(alg)`, naming the first one found, checking versions, suites, groups, then schemes; this is checked before availability, so a duplicated entry the module lacks is refused as a duplicate; the client, server and strict builders, `install_default`, `assert_provider_matches`, `load_private_key` and both verifier builders refuse it the same way;
+- with `refuse_256_bit_curves` set, a listed group, then a listed scheme, on a 256-bit curve, with `CryptoError::PolicyRefusesCurve(alg)`, at the same entry points;
 - an algorithm the backend's module does not have, with `CryptoError::Unavailable(alg)`;
 - a listed version with no suite, no group usable at it, or no scheme a suite at it can sign with, with `CryptoError::PolicyVersionUnusable { version, family }`, checking each listed version in policy order and, within a version, suites, groups, then schemes. TLS 1.2 has no ML-KEM or hybrid group and no ML-DSA, and a TLS 1.2 suite fixes ECDSA or RSA authentication; TLS 1.3 has no RSA PKCS#1 v1.5 handshake signature. The client, server and strict builders, `install_default`, `assert_provider_matches`, `load_private_key` and both verifier builders refuse it the same way.
 
@@ -206,6 +209,25 @@ The old `tls::client_builder` and `tls::server_builder` refuse a rule-bearing po
 
 `cnsa1` accepts exactly P-384 or RSA-3072/4096 leaves; `cnsa2` accepts only ML-DSA-87. The other profiles use minimum RSA sizes: 3072 for `preferred`, 3000 for `bsi`, and 2048 for `unrestricted`, `fips1403` and `fips1402`; `fips1403` also requires an even RSA bit length. `cnsa1`, `bsi`, `fips1403` and `fips1402` require every RSA key on the path, the leaf's included, to have an odd public exponent with 2^16 < e < 2^256, so a key with e = 3 is refused with `PeerKey::RsaExponentOutOfRange` in the violation. Their allowed key families and chain rules are in [profiles](profiles.md#9-impact-of-peer-certificate-enforcement).
 
+### Refusing 256-bit curves
+
+`Options::refuse_256_bit_curves` removes P-256, X25519 and Ed25519 from any profile, in TLS and outside it, and refuses them in a peer's certificates ([decision 0023](decisions/0023-refusing-256-bit-curves.md)). It is off by default. It is a precaution: no break of these curves is published, and no profile's text asks for it.
+
+```rust
+let mut options = Options::default();
+options.refuse_256_bit_curves = true;
+let r = resolve(Profile::Preferred, options)?; // TLS
+let a = admit(Profile::Preferred, options);    // outside TLS
+```
+
+**Peers with a P-256 key, or a P-256 CA in their chain, will fail to connect.** Both are common on the public internet. Check what your peers present before you turn it on.
+
+- **In TLS** it removes the `secp256r1` and `x25519` groups, the P-256 and Ed25519 handshake schemes, and those keys for this side. The hybrid groups stay, because ML-KEM protects them too, and `tls::KEY_SHARES` sends no separate P-256 or X25519 share beside them.
+- **For a peer** it needs no other option. A chain in which a P-256 or Ed25519 key signed a certificate on the verified path, the trust anchor's key included, is refused with rustls's `CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext` or `UnsupportedSignatureAlgorithmContext`. A peer whose own key is on one of these curves cannot complete the handshake.
+- **Outside TLS** `admit` refuses ECDH on P-256 and X25519, and P-256 and Ed25519 signatures, with `CryptoError::NotInProfile`.
+- **Build the verifier, this side's key and the configuration from the same policy.** The strict builders refuse a verifier handle whose setting differs, with `TlsError::PeerVerifierCurves`. `tls::client_builder` and `tls::server_builder` cannot see which policy an installed verifier came from, and no builder can see which policy a key given to a certificate resolver came from.
+- **When you turn it on for a server, use new session storage and new ticket keys,** and do not share them with a configuration that has it off: a resumed session is not verified again, and in TLS 1.2 it keeps the secret of the original key exchange, so this matters without client certificates too.
+
 ## 7. Compatibility limits
 
 These follow from rustls; they apply to any configuration this crate builds.
@@ -254,7 +276,7 @@ aws-lc-fips-sys has a start-up check that aborts the process if the runtime libr
 
 ## 9. What a policy or profile does not restrict
 
-- **Certificate-chain signature algorithms with the option off.** The verifiers keep the list of algorithms for signatures on certificates (`WebPkiSupportedAlgorithms::all`; `crypto-profile/src/provider/verify.rs` and the 4.x arms, `crypto-profile-awslc4/src/provider_arms.rs`) that rustls 0.23.49's built-in provider carries (tests `the_verification_tables_match_the_reference`, `every_verifier_accepts_and_refuses_as_the_reference`), less every algorithm whose capability cell is `NotApproved` on the build's module: on the 3.x static build, Ed25519 ([decision 0018](decisions/0018-chain-verification-follows-capability.md); `crypto-profile/src/provider/assembly.rs`, `verification`). A rule-less `Policy` narrows only the handshake-signature mapping; `Options::peer_certificates_match_profile` enables the separate path rule (`crypto-profile/src/backend_body/tls.rs`, `tables`).
+- **Certificate-chain signature algorithms with `peer_certificates_match_profile` off.** The verifiers keep the list of algorithms for signatures on certificates (`WebPkiSupportedAlgorithms::all`; `crypto-profile/src/provider/verify.rs` and the 4.x arms, `crypto-profile-awslc4/src/provider_arms.rs`) that rustls 0.23.49's built-in provider carries (tests `the_verification_tables_match_the_reference`, `every_verifier_accepts_and_refuses_as_the_reference`), less every algorithm whose capability cell is `NotApproved` on the build's module: on the 3.x static build, Ed25519 ([decision 0018](decisions/0018-chain-verification-follows-capability.md); `crypto-profile/src/provider/assembly.rs`, `verification`). A rule-less `Policy` narrows only the handshake-signature mapping, unless `refuse_256_bit_curves` is set, which also removes every P-256 and Ed25519 verifier from the chain list (§6); `Options::peer_certificates_match_profile` enables the separate path rule (`crypto-profile/src/backend_body/tls.rs`, `tables`).
 - **A signing key built outside the policy's provider.** A `rustls::sign::SigningKey` that did not come through the provider's key provider, `tls::load_private_key` or `Resolved::certified_key` signs with whatever scheme rustls picks from the peer's offer and the key's type.
 - **The algorithm of a key passed to `tls::load_private_key` or a builder.** Its schemes are narrowed, but its algorithm is not checked against any profile; `Resolved::certified_key` checks it (`crypto-profile/src/backend_body/tls.rs`, `load_private_key`).
 - **The peer's key values.** The length of a peer's EC public key, which the webpki verifier checks, and the peer's TLS key share, which rustls's key-exchange validator checks, are taken as rustls-webpki and rustls define them; the crate's strict input (§6, "Private keys") covers the keys it loads, not the values a peer sends ([decision 0015](decisions/0015-signatures.md)).
@@ -264,9 +286,10 @@ aws-lc-fips-sys has a start-up check that aborts the process if the runtime libr
 - **The peer leaf's key size and curve.** See [`profiles.md`](profiles.md) §4, item 1.
 - **A certificate request's contents.** `csr::generate_csr` takes a `tls::CertificateKey`, so its key's algorithm is the profile's; the names and usages in `CsrParams` are the caller's ([`profiles.md`](profiles.md) §5).
 - **The sealed boxes' empty domain.** A profile governs the version-1 box's ECDH on P-384, HKDF-SHA384 and AES-256-GCM, and the ML-KEM box's ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, and refuses a box unless it admits all three of its algorithms. `sealbox::seal`, `sealbox::open`, `sealbox::mlkem::seal` and `sealbox::mlkem::open` also refuse an empty `domain` with `CryptoError::SealDomainEmpty`: the domain is the box's HKDF salt, and the module does not mark an HKDF call with an empty salt approved.
-- **Server session resumption and identity checks.** A resumed server session is not re-verified, so a configuration whose client verifier carries an identity check must not share `session_storage` or a `ticketer` with one whose check differs. Default stores are per configuration ([decision 0009](decisions/0009-peer-identity-check.md)).
+- **Server session resumption and identity checks.** A resumed server session is not re-verified, so a configuration whose client verifier carries an identity check must not share `session_storage` or a `ticketer` with one whose check differs. Default stores are per configuration ([decision 0009](decisions/0009-peer-identity-check.md)). The same holds for a configuration with `refuse_256_bit_curves` and one without, whether or not clients authenticate ([decision 0023](decisions/0023-refusing-256-bit-curves.md)).
 - **Identity checks that change over time.** A resumed session does not call the check again, so a check whose answer can change, such as a revocable allow-list, needs a new verifier and configuration when it changes, or resumption disabled ([decision 0009](decisions/0009-peer-identity-check.md)).
-- **Unauthenticated clients and identity checks.** With `allow_unauthenticated`, a client that presents no certificate is admitted without the identity check.
+- **Unauthenticated clients and identity checks.** With `allow_unauthenticated`, a client that presents no certificate is admitted without the identity check. A client whose only certificate `refuse_256_bit_curves` rules out presents none.
+- **What `refuse_256_bit_curves` does not reach.** A verifier on `client_builder` or `server_builder` that was not built from this policy's provider; a signing key made under another policy; a resumed session; a leaf key when only `verify_server_cert` or `verify_client_cert` is called; a certificate that signs nothing on the verified path; and the CAs that signed this side's own chain ([decision 0023](decisions/0023-refusing-256-bit-curves.md), residuals).
 
 ## 10. Which module a build is
 
@@ -300,7 +323,7 @@ The crate holds secret material in zeroizing buffers that are sized at allocatio
 
 A further residual holds no secret material:
 
-- **Per-set verifier tables and key providers.** rustls takes both by `'static` reference, so each distinct set of signature schemes leaks one verification-algorithm table and one key provider, cached for the life of the process (`crypto-profile/src/backend_body/tls.rs`, `tables`). The cache is keyed by the set, not the list, so it holds one entry per distinct non-empty set of signature schemes, at most 2^n − 1 for the n schemes in the inventory (2,047 for today's eleven), however many policies an application builds (test `retained_cache_state_is_bounded_by_the_distinct_scheme_sets`).
+- **Per-set verifier tables and key providers.** rustls takes both by `'static` reference, so each distinct set of signature schemes, for each peer-certificate rule and each setting of `refuse_256_bit_curves`, leaks one verification-algorithm table and one key provider, cached for the life of the process (`crypto-profile/src/backend_body/tls.rs`, `tables`). The cache is keyed by the set, not the list, so for one rule (or none) it holds one entry per distinct non-empty set of signature schemes, at most 2^n − 1 for the n schemes in the inventory (2,047 for today's eleven), however many policies an application builds (test `retained_cache_state_is_bounded_by_the_distinct_scheme_sets`). Policies with `refuse_256_bit_curves` set have entries of their own, at most 511, because they leave nine schemes to choose from.
 
 RSA keys must have the public exponent 65537. `signature::KeyPair::from_pkcs8_der` refuses any other with `CryptoError::SignaturePrivateKey`, and `signature::verify` refuses a public key with any other with `CryptoError::SignaturePublicKey` (`crypto-profile/src/backend_body/signature.rs`, tests `an_rsa_key_whose_exponent_is_not_65537_is_refused` and `verify_refuses_an_rsa_key_whose_exponent_is_not_65537`).
 

@@ -748,6 +748,7 @@ mod tests {
     fn policy(versions: &[V], suites: &[C]) -> Policy {
         Policy {
             peer_certificate_rule: None,
+            refuse_256_bit_curves: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: vec![K::Secp384r1MlKem1024, K::Secp384r1],

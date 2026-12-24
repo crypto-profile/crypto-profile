@@ -16,6 +16,8 @@ See [profiles](../profiles.md#9-impact-of-peer-certificate-enforcement) for the 
 
 `resolve` puts the rule in `tls::Policy`; a hand-written policy can use `None`. Verifier builders produce owned handles with roots, revocation configuration, rule and canonical handshake-scheme identity. Strict client and server completion builders install those handles only when rule and scheme set match. Opaque or mismatched handles return `TlsError::IncompatiblePeerVerifier`. Old completion builders refuse a rule-bearing policy with `TlsError::StrictBuilderRequired`. Rule violations carry `TlsError::PeerCertificate`. The cache is bounded by the finite rule identities and canonical scheme sets, not peer certificates or roots.
 
+*(Amended 2026-12-24, #147, [decision 0023](0023-refusing-256-bit-curves.md): a handle must also match the policy on `refuse_256_bit_curves`, or the strict builders return `TlsError::PeerVerifierCurves`, and the cache is keyed by that setting too.)*
+
 ## Consequences
 
 Mixed PKIs can continue with the default; strict deployments can enforce the cited rules. The verifier inspects the exact path selected after baseline and revocation validation. A non-compliant selected path is refused even if a compliant alternative exists. Code driving rustls directly bypasses enforcement; `crypto_provider` alone is insufficient. Adoption makes consistent policy easy. Never share server session storage or ticket keys between configurations with different peer-certificate rules: resumed sessions skip certificate verification. Default stores are isolated. Dual-signature and composite certificates are unsupported.

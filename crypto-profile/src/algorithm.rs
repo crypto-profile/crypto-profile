@@ -37,6 +37,24 @@ pub enum SignatureAlgorithm {
 }
 
 impl SignatureAlgorithm {
+    /// Whether the key is on a 256-bit elliptic curve: P-256 or Ed25519.
+    /// See [`Options::refuse_256_bit_curves`](crate::Options::refuse_256_bit_curves).
+    pub const fn is_256_bit_curve(self) -> bool {
+        match self {
+            SignatureAlgorithm::EcdsaP256Sha256 | SignatureAlgorithm::Ed25519 => true,
+            SignatureAlgorithm::MlDsa87
+            | SignatureAlgorithm::EcdsaP384Sha384
+            | SignatureAlgorithm::EcdsaP521Sha384
+            | SignatureAlgorithm::EcdsaP521Sha512
+            | SignatureAlgorithm::Rsa2048Sha384
+            | SignatureAlgorithm::Rsa3072Sha384
+            | SignatureAlgorithm::Rsa4096Sha384
+            | SignatureAlgorithm::Rsa2048Sha384Pss
+            | SignatureAlgorithm::Rsa3072Sha384Pss
+            | SignatureAlgorithm::Rsa4096Sha384Pss => false,
+        }
+    }
+
     /// Every signature key algorithm.
     pub const ALL: &'static [SignatureAlgorithm] = &[
         SignatureAlgorithm::MlDsa87,
@@ -201,6 +219,23 @@ pub enum TlsSignatureScheme {
 }
 
 impl TlsSignatureScheme {
+    /// Whether the scheme names a 256-bit elliptic curve: P-256 or Ed25519.
+    /// See [`Options::refuse_256_bit_curves`](crate::Options::refuse_256_bit_curves).
+    pub const fn is_256_bit_curve(self) -> bool {
+        match self {
+            TlsSignatureScheme::EcdsaNistp256Sha256 | TlsSignatureScheme::Ed25519 => true,
+            TlsSignatureScheme::EcdsaNistp384Sha384
+            | TlsSignatureScheme::EcdsaNistp521Sha512
+            | TlsSignatureScheme::RsaPssSha256
+            | TlsSignatureScheme::RsaPssSha384
+            | TlsSignatureScheme::RsaPssSha512
+            | TlsSignatureScheme::RsaPkcs1Sha256
+            | TlsSignatureScheme::RsaPkcs1Sha384
+            | TlsSignatureScheme::RsaPkcs1Sha512
+            | TlsSignatureScheme::MlDsa87 => false,
+        }
+    }
+
     /// Whether a handshake at `v` can sign with this scheme. RFC 8446 §4.2.3 excludes RSA
     /// PKCS#1 v1.5 from TLS 1.3 handshake signatures; ML-DSA is defined for TLS 1.3 only.
     pub const fn usable_in(self, v: TlsVersion) -> bool {
@@ -430,6 +465,20 @@ pub enum KxGroup {
 }
 
 impl KxGroup {
+    /// Whether the group is ECDH on a 256-bit elliptic curve alone: P-256 or X25519. False for a
+    /// hybrid with either, which ML-KEM protects too.
+    /// See [`Options::refuse_256_bit_curves`](crate::Options::refuse_256_bit_curves).
+    pub const fn is_256_bit_curve(self) -> bool {
+        match self {
+            KxGroup::Secp256r1 | KxGroup::X25519 => true,
+            KxGroup::MlKem1024
+            | KxGroup::Secp384r1MlKem1024
+            | KxGroup::X25519MlKem768
+            | KxGroup::Secp256r1MlKem768
+            | KxGroup::Secp384r1 => false,
+        }
+    }
+
     /// Whether a handshake at `v` can use this group. TLS 1.2 has no ML-KEM or hybrid key
     /// exchange.
     pub const fn usable_in(self, v: TlsVersion) -> bool {
@@ -705,6 +754,15 @@ pub enum KeyAgreementAlgorithm {
 }
 
 impl KeyAgreementAlgorithm {
+    /// Whether the algorithm is ECDH on a 256-bit elliptic curve: P-256 or X25519.
+    /// See [`Options::refuse_256_bit_curves`](crate::Options::refuse_256_bit_curves).
+    pub const fn is_256_bit_curve(self) -> bool {
+        match self {
+            KeyAgreementAlgorithm::EcdhP256 | KeyAgreementAlgorithm::X25519 => true,
+            KeyAgreementAlgorithm::EcdhP384 | KeyAgreementAlgorithm::EcdhP521 => false,
+        }
+    }
+
     /// Every key-agreement algorithm.
     pub const ALL: &'static [KeyAgreementAlgorithm] = &[
         KeyAgreementAlgorithm::EcdhP256,
@@ -1240,6 +1298,47 @@ impl Algorithm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_256_bit_curves_are_p256_x25519_and_ed25519() {
+        fn on<X: Copy>(all: &[X], is: fn(X) -> bool) -> Vec<X> {
+            all.iter().copied().filter(|x| is(*x)).collect()
+        }
+        assert_eq!(
+            on(
+                SignatureAlgorithm::ALL,
+                SignatureAlgorithm::is_256_bit_curve
+            ),
+            [
+                SignatureAlgorithm::EcdsaP256Sha256,
+                SignatureAlgorithm::Ed25519
+            ]
+        );
+        assert_eq!(
+            on(
+                TlsSignatureScheme::ALL,
+                TlsSignatureScheme::is_256_bit_curve
+            ),
+            [
+                TlsSignatureScheme::EcdsaNistp256Sha256,
+                TlsSignatureScheme::Ed25519
+            ]
+        );
+        assert_eq!(
+            on(KxGroup::ALL, KxGroup::is_256_bit_curve),
+            [KxGroup::Secp256r1, KxGroup::X25519]
+        );
+        assert_eq!(
+            on(
+                KeyAgreementAlgorithm::ALL,
+                KeyAgreementAlgorithm::is_256_bit_curve
+            ),
+            [
+                KeyAgreementAlgorithm::EcdhP256,
+                KeyAgreementAlgorithm::X25519
+            ]
+        );
+    }
 
     #[test]
     fn usability_helpers_decide_per_version() {

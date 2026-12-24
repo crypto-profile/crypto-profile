@@ -71,6 +71,8 @@ Resolution intersects the published profile set with module-line availability af
 
 The option "post-quantum key exchange required" (`pq_key_exchange_required`, set on `Options::default()`) keeps only ML-KEM and hybrid key exchange on any profile, and so TLS 1.3 only. Whether the running module is validated for a resolved profile is a separate call, `assert_module_approves`, which fails closed. Today it refuses every profile, because the evidence for the AWS-LC FIPS modules this crate links shows no TLS 1.2 (RFC 7627) or TLS 1.3 key-derivation test ([decision 0019](docs/decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
 
+The option "refuse 256-bit curves" (`refuse_256_bit_curves`) removes P-256, X25519 and Ed25519 from any profile and refuses them in a TLS peer's certificates. It is off by default, and a precaution: no break of these curves is published. See [`docs/usage.md`](docs/usage.md) §6 and [decision 0023](docs/decisions/0023-refusing-256-bit-curves.md).
+
 ## Documentation
 
 - [`docs/usage.md`](docs/usage.md): choosing a backend, linkage, what the crate claims, TLS policies, limits and residuals.

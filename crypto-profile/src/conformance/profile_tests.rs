@@ -224,6 +224,81 @@ macro_rules! __conformance_profile_tests {
         }
 
         #[test]
+        fn refusing_256_bit_curves_takes_exactly_those_from_the_golden_tables() {
+            const GROUPS: [u16; 2] = [0x0017, 0x001d];
+            const SCHEMES: [u16; 2] = [0x0403, 0x0807];
+            const KEYS: [&str; 2] = ["ecdsa-p256-sha256", "ed25519"];
+            fn less<X: Copy + PartialEq>(xs: &[X], gone: &[X]) -> Vec<X> {
+                xs.iter().copied().filter(|x| !gone.contains(x)).collect()
+            }
+            for g in GOLDEN {
+                let mut off = Options::default();
+                off.pq_key_exchange_required = g.pq;
+                let mut on = off;
+                on.refuse_256_bit_curves = true;
+                let p = g.profile;
+                let got = resolve(p, on);
+                let g = match expected(MODULE, p, off) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        let (_, _, family) = $crate::conformance::__empty_profile(&e).unwrap();
+                        assert_eq!(
+                            $crate::conformance::__empty_profile(&got.unwrap_err()),
+                            Some((p, on, family)),
+                            "{p} {on}"
+                        );
+                        continue;
+                    }
+                };
+                let r = got.unwrap();
+                let iana = |xs: Vec<u16>, want: Vec<u16>| assert_eq!(xs, want, "{p} {on}");
+                iana(
+                    r.tls.versions.iter().map(|x| x.iana()).collect(),
+                    g.versions.to_vec(),
+                );
+                iana(
+                    r.tls.cipher_suites.iter().map(|x| x.iana()).collect(),
+                    g.suites.to_vec(),
+                );
+                iana(
+                    r.tls.kx_groups.iter().map(|x| x.iana()).collect(),
+                    less(g.groups, &GROUPS),
+                );
+                iana(
+                    r.tls.signature_schemes.iter().map(|x| x.iana()).collect(),
+                    less(g.schemes, &SCHEMES),
+                );
+                assert_eq!(
+                    r.keys.iter().map(|x| x.as_str()).collect::<Vec<_>>(),
+                    less(g.keys, &KEYS),
+                    "{p} {on}"
+                );
+                assert_eq!(r.excluded, g.excluded, "{p} {on}");
+            }
+        }
+
+        #[test]
+        fn a_p256_ca_is_refused_where_256_bit_curves_are() {
+            for &p in Profile::ALL {
+                for refuse in [false, true] {
+                    let mut o = Options::default();
+                    o.refuse_256_bit_curves = refuse;
+                    let Ok(r) = resolve(p, o) else { continue };
+                    if !r.keys.contains(&S::EcdsaP384Sha384) {
+                        continue;
+                    }
+                    let got = handshake_with_ca(
+                        &r.tls,
+                        &open_peer().tls,
+                        S::EcdsaP256Sha256,
+                        S::EcdsaP384Sha384,
+                    );
+                    assert_eq!(got.is_err(), refuse, "{p} {got:?}");
+                }
+            }
+        }
+
+        #[test]
         fn unrestricted_vs_fips1403() {
             let d = Options::default();
             let (u, f) = (
