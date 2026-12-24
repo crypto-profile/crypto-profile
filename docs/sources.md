@@ -143,7 +143,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 
 | Document | Issuer | Edition | Link | Used by | SHA-256 |
 |---|---|---|---|---|---|
-| OpenSSL 3.5.9, source release | OpenSSL Project | 29 September 2026 | <https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz> (release page <https://github.com/openssl/openssl/releases/tag/openssl-3.5.9>) | SecP384r1MLKEM1024 interop test (`ci/openssl-interop.sh`) | `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a` |
+| OpenSSL, source release | OpenSSL Project | The release `ci/openssl-interop.sh` names | <https://github.com/openssl/openssl/releases> | SecP384r1MLKEM1024 interop test (`ci/openssl-interop.sh`) | In `ci/openssl-interop.sh` |
 | OpenTDF platform, `lib/ocrypto/asym_encryption.go` (line 273, `rsa.EncryptOAEP(sha1.New(), …)`) | OpenTDF (`opentdf/platform`) | commit dd44d5e (read 2026-12-22) | <https://github.com/opentdf/platform/blob/dd44d5e543be30a95b87318bfead8ec66be42b0f/lib/ocrypto/asym_encryption.go#L273> | The reason the SHA-1 RSA-OAEP variants exist (`docs/profiles.md` section 17, [decision 0022](decisions/0022-rsa-oaep.md)); not a profile source | `b477899439a527dce94e020e5dbd33d7c2c096bc07239f8f20671a08e135fe2a` |
 
 ## CAVP certificates
@@ -169,7 +169,7 @@ These AWS-LC FIPS 4.0.0 certificates sourced the 4.x cells while no 4.x security
 
 ## 4.x backend provenance
 
-The 4.x backend pins aws-lc-rs 1.20.0 and aws-lc-fips-sys 0.14.5, which bundles AWS-LC 4.3.0, a later revision of the AWS-LC FIPS 4.x line. The certificates below cover that line; their certified release is 4.0.0, built from aws/aws-lc at `1276fc7d9cd0f509000294e9657914c3a23e65d2` (§11.1 of each policy).
+The 4.x backend pins aws-lc-rs 1.20.0 and aws-lc-fips-sys 0.14.6, which bundles AWS-LC 4.3.0, a later revision of the AWS-LC FIPS 4.x line. The certificates below cover that line; their certified release is 4.0.0, built from aws/aws-lc at `1276fc7d9cd0f509000294e9657914c3a23e65d2` (§11.1 of each policy).
 
 | Document | Issuer | Edition | Link | Used by | SHA-256 |
 |---|---|---|---|---|---|

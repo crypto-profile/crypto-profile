@@ -1,0 +1,121 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Only what Dependabot cannot read: the CI tools, the interop OpenSSL and the runner images. .github/dependabot.yml covers crates, the toolchain and actions.",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "minimumReleaseAge": "5 days",
+  "internalChecksFilter": "strict",
+  "customDatasources": {
+    "cargo-deny": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases?per_page=100",
+      "transformTemplates": [
+        "{\"releases\": [$[prerelease = false and draft = false].($v := tag_name; $a := assets[name = \"cargo-deny-\" & $v & \"-x86_64-unknown-linux-musl.tar.gz\"]; $a.digest ? {\"version\": $v, \"releaseTimestamp\": published_at, \"digest\": $substringAfter($a.digest, \"sha256:\")})]}"
+      ]
+    },
+    "cargo-llvm-cov": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases?per_page=100",
+      "transformTemplates": [
+        "{\"releases\": [$[prerelease = false and draft = false].($v := $replace(tag_name, /^v/, \"\"); $a := assets[name = \"cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz\"]; $a.digest ? {\"version\": $v, \"releaseTimestamp\": published_at, \"digest\": $substringAfter($a.digest, \"sha256:\")})]}"
+      ]
+    },
+    "cargo-mutants": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases?per_page=100",
+      "transformTemplates": [
+        "{\"releases\": [$[prerelease = false and draft = false].($v := $replace(tag_name, /^v/, \"\"); $a := assets[name = \"cargo-mutants-x86_64-unknown-linux-gnu.tar.gz\"]; $a.digest ? {\"version\": $v, \"releaseTimestamp\": published_at, \"digest\": $substringAfter($a.digest, \"sha256:\")})]}"
+      ]
+    },
+    "openssl": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases?per_page=100",
+      "transformTemplates": [
+        "{\"releases\": [$[prerelease = false and draft = false].($v := $substringAfter(tag_name, \"openssl-\"); $a := assets[name = \"openssl-\" & $v & \".tar.gz\"]; $a.digest ? {\"version\": $v, \"releaseTimestamp\": published_at, \"digest\": $substringAfter($a.digest, \"sha256:\")})]}"
+      ]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^ci/cargo-tools\\.txt$/"
+      ],
+      "matchStrings": [
+        "(?<depName>cargo-deny) (?<currentValue>\\S+) (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "packageNameTemplate": "EmbarkStudios/cargo-deny",
+      "datasourceTemplate": "custom.cargo-deny",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^ci/cargo-tools\\.txt$/"
+      ],
+      "matchStrings": [
+        "(?<depName>cargo-llvm-cov) (?<currentValue>\\S+) (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "packageNameTemplate": "taiki-e/cargo-llvm-cov",
+      "datasourceTemplate": "custom.cargo-llvm-cov",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^ci/cargo-tools\\.txt$/"
+      ],
+      "matchStrings": [
+        "(?<depName>cargo-mutants) (?<currentValue>\\S+) (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "packageNameTemplate": "sourcefrog/cargo-mutants",
+      "datasourceTemplate": "custom.cargo-mutants",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^ci/openssl-interop\\.sh$/"
+      ],
+      "matchStrings": [
+        "OPENSSL_VERSION=(?<currentValue>\\S+)\\s+OPENSSL_SHA256=(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "openssl",
+      "packageNameTemplate": "openssl/openssl",
+      "datasourceTemplate": "custom.openssl",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "\\b(?<depName>ubuntu|macos)-(?<currentValue>[0-9.]+(?:-arm|-intel)?)\\b"
+      ],
+      "datasourceTemplate": "github-runners",
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "minimumReleaseAge": "10 days"
+    },
+    {
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "groupName": "runner images",
+      "minimumReleaseAge": null
+    }
+  ]
+}

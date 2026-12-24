@@ -24,12 +24,12 @@ fn main() {
         ),
     }
     let libs = aws_lc_rs_metadata(std::env::vars_os(), "_SYS_LIBCRYPTO");
-    const WANT: &str = "aws_lc_fips_0_14_5_crypto";
+    const WANT: &str = "aws_lc_fips_0_14_6_crypto";
     if let Err(e) = bundled(&libs, WANT) {
         panic!("crypto-profile-awslc4: {e}");
     }
     // Cargo passes a `links` crate's metadata only to its direct dependents.
-    let direct = std::env::var("DEP_AWS_LC_FIPS_0_14_5_LIBCRYPTO").ok();
+    let direct = std::env::var("DEP_AWS_LC_FIPS_0_14_6_LIBCRYPTO").ok();
     if let Err(e) = pinned(direct.as_deref(), WANT) {
         panic!("crypto-profile-awslc4: {e}");
     }
@@ -70,7 +70,7 @@ fn bundled(libs: &[String], want: &str) -> Result<(), String> {
 mod tests {
     use super::{aws_lc_rs_metadata, bundled, pinned};
 
-    const WANT: &str = "aws_lc_fips_0_14_5_crypto";
+    const WANT: &str = "aws_lc_fips_0_14_6_crypto";
 
     #[test]
     fn the_bundled_name_is_accepted() {
