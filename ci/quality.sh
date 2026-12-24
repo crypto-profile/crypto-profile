@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
-kind="${1:?expected coverage, mutants or mutants-diff}"
+kind="${1:?expected deny, coverage, mutants or mutants-diff}"
 backend="${2:?expected backend package}"
-case "$kind" in coverage|mutants|mutants-diff) ;; *) echo "unknown quality gate: $kind" >&2; exit 1 ;; esac
+case "$kind" in
+  deny) tool=cargo-deny ;;
+  coverage) tool=cargo-llvm-cov ;;
+  mutants|mutants-diff) tool=cargo-mutants ;;
+  *) echo "unknown quality gate: $kind" >&2; exit 1 ;;
+esac
 case "$backend" in crypto-profile-awslc4|crypto-profile-awslc3) ;; *) echo "unknown backend: $backend" >&2; exit 1 ;; esac
 root="$(git rev-parse --show-toplevel)"
+"$root/ci/cargo-tool.sh" check "$tool"
+if [ "$kind" = deny ]; then
+  if [ "$backend" = crypto-profile-awslc4 ]; then cd "$root"; else cd "$root/$backend"; fi
+  cargo deny --config "$root/deny.toml" --locked check
+  exit 0
+fi
 if [ "$kind" = mutants-diff ]; then
   base="${3:?expected base revision}"
   git -C "$root" rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "unknown base revision: $base" >&2; exit 1; }

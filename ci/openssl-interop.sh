@@ -6,8 +6,8 @@ case "$backend" in
   *) echo "unknown backend: $backend" >&2; exit 1 ;;
 esac
 manifest="$backend/Cargo.toml"
-OPENSSL_VERSION=3.5.9
-OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+OPENSSL_VERSION=4.1.1
+OPENSSL_SHA256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
 if [ -z "${CRYPTO_PROFILE_OPENSSL:-}" ]; then
   prefix="${OPENSSL_PREFIX:-$PWD/target/openssl-$OPENSSL_VERSION}"
   if [ ! -x "$prefix/bin/openssl" ]; then

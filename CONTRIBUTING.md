@@ -4,7 +4,7 @@ These rules apply to every contributor, human or AI-assisted. [`docs/usage.md`](
 
 ## 1. Setup
 
-- **Rust 1.99.1 or later.** `rust-toolchain.toml` pins 1.99.1 with `rustfmt`, `clippy` and `llvm-tools`, and every manifest sets `rust-version = "1.99.1"`.
+- **Rust.** `rust-toolchain.toml` pins the toolchain CI builds with, and its `rustfmt`, `clippy` and `llvm-tools`. Every manifest's `rust-version`, 1.99.1, is the oldest Rust the crate supports, which the `msrv` job checks; raising it is a change for consumers.
 - **The FIPS build tools:** a C and C++ compiler, CMake, Go, Perl, and clang (libclang). [`docs/usage.md`](docs/usage.md) section 4 gives the sources.
 - **Both linkages.** On Linux x86_64 and aarch64 the default build links the FIPS module statically. Build and test the dynamic linkage too:
 
@@ -45,8 +45,9 @@ ci/build-script-tests.sh
 ci/release-lockstep.sh
 ci/package.sh "$(mktemp -d)"
 ci/macro-mutation-smoke.sh
-cargo deny --locked check
-(cd crypto-profile-awslc3 && cargo deny --config ../deny.toml --locked check)
+ci/cargo-tool-negative.sh
+ci/quality.sh deny crypto-profile-awslc4
+ci/quality.sh deny crypto-profile-awslc3
 cargo +1.99.1 check --workspace --all-features --locked
 cargo +1.99.1 check --manifest-path crypto-profile-awslc3/Cargo.toml --all-features --locked
 cargo doc --workspace --all-features --no-deps --locked
@@ -55,12 +56,16 @@ cargo doc --manifest-path crypto-profile-awslc3/Cargo.toml --all-features --no-d
 
 Interop requires OpenSSL 3.5 or later; set `CRYPTO_PROFILE_OPENSSL` to an existing executable for an offline run. Each backend and linkage must report two passed interop tests. Do not count skipped tests as evidence.
 
-For coverage and mutation, use cargo-llvm-cov 0.9.1 and cargo-mutants 27.1.0. Use a unique scratch directory with enough space for `TMPDIR` and isolated targets. Inspect mutant discovery and results, and clean the scratch directory on exit. The direct cfg covers shared source through 4.x; do not set it on 3.x.
+[`ci/cargo-tools.txt`](ci/cargo-tools.txt) is the one place that names the cargo-deny, cargo-llvm-cov and cargo-mutants versions. CI installs exactly those: `ci/cargo-tool.sh install <tool>` downloads the project's x86_64 Linux release archive and refuses it unless its SHA-256 is the one in the file. `ci/quality.sh` refuses to run with any other version installed. Locally, `cargo install --locked <tool>@<version>` gives the same version on any platform. Never pin a version older than one CI already runs. Renovate proposes a new version together with its SHA-256 once the release is five days old. To bump one by hand, keep that hold and check the digest of the archive you downloaded against the one GitHub shows for the release asset.
+
+**Every dependency is watched.** Dependabot (`.github/dependabot.yml`) covers every crate in both lockfiles, transitive ones included, the Rust toolchain and the actions. Renovate (`renovate.json`) covers what Dependabot cannot read: `ci/cargo-tools.txt`, the OpenSSL release in `ci/openssl-interop.sh` and the runner images. A change that adds a pinned version anywhere else must make one of them read it. Both hold a release for five days, and a major release of a crate, tool or OpenSSL for ten; a runner image has no hold.
+
+For coverage and mutation, use a unique scratch directory with enough space for `TMPDIR` and isolated targets. Inspect mutant discovery and results, and clean the scratch directory on exit. The direct cfg covers shared source through 4.x; do not set it on 3.x.
 
 ```sh
-RUSTFLAGS='--cfg crypto_profile_provider_direct' cargo llvm-cov --workspace --all-features --locked --fail-under-lines 95 --ignore-filename-regex '(test_support|conformance)'
+ci/quality.sh coverage crypto-profile-awslc4
 ci/quality.sh mutants-diff crypto-profile-awslc4 origin/main
-cargo llvm-cov --manifest-path crypto-profile-awslc3/Cargo.toml --all-features --locked --fail-under-lines 95 --ignore-filename-regex '(test_support|conformance)'
+ci/quality.sh coverage crypto-profile-awslc3
 ci/quality.sh mutants-diff crypto-profile-awslc3 origin/main
 ```
 
@@ -77,7 +82,7 @@ One bar for all shipped code ([decision 0003](docs/decisions/0003-quality-bar.md
 - at least **95% line coverage**;
 - **0 missed mutants** from `cargo mutants`.
 
-Use the cargo-mutants and cargo-llvm-cov versions [section 2](#2-the-gates) names, the versions CI pins.
+Use the cargo-mutants and cargo-llvm-cov versions [`ci/cargo-tools.txt`](ci/cargo-tools.txt) names, the ones CI installs.
 
 The test infrastructure (`crypto-profile/src/backend_body/test_support.rs` and the conformance scaffolding under `crypto-profile/src/conformance/`) is not shipped behaviour and is excluded from both. Nothing else is excluded by file.
 
@@ -158,7 +163,7 @@ The suite checks the backend against the known answers, walks every capability c
 
 A backend instantiates the provider with `crypto_profile::provider!(crate::provider_arms)`. Only `crypto-profile-awslc4` also carries the direct-mode `#[path]` module (`crypto-profile-awslc4/src/lib.rs`), so clippy, coverage and cargo-mutants see each provider file once, through that backend ([decision 0005](docs/decisions/0005-provider-source.md)); another backend instantiates the macro only, and its own code, `provider_arms` included, is ordinary code, linted, measured and mutated like the rest of the backend. It supplies a `provider_arms` module with three items: `pub(crate) fn load_pqdsa(pkcs8: &rustls::pki_types::PrivatePkcs8KeyDer<'_>) -> Option<std::sync::Arc<dyn rustls::sign::SigningKey>>`, which loads the ML-DSA keys a policy can sign with (ML-DSA-87 on 4.x; ML-DSA-44 and -65 keys are refused) and returns `None` on a backend that has none; `pub(crate) static PQDSA_ALL: &[&crate::provider::verify::Verifier]`, the ML-DSA certificate-chain verifiers (ML-DSA-44, -65 and -87 on 4.x), each naming in `scheme` the handshake scheme whose capability cell governs it, so the chain list leaves it out where that cell is `NotApproved`; `None` is only for an algorithm with no cell in the inventory, and is never refused ([decision 0018](docs/decisions/0018-chain-verification-follows-capability.md)); and `pub(crate) static PQDSA_MAPPING: &[(rustls::SignatureScheme, &[&dyn rustls::pki_types::SignatureVerificationAlgorithm])]`, the ML-DSA handshake schemes (ML-DSA-87 on 4.x). A backend without ML-DSA leaves both statics empty. A new provider file is listed in `crypto-profile/src/provider/mod.rs`, which is the only module list ([decision 0005](docs/decisions/0005-provider-source.md)).
 
-The linkage test looks for the shared library `test_support::FIPS_LIBRARY` names: the backend's build script takes it from aws-lc-rs's link metadata (`DEP_AWS_LC_RS_*_SYS_LIBCRYPTO`) and fails the build unless exactly one such value is reported and it is the bundled, version-prefixed name (`aws_lc_fips_0_14_5_crypto` on 4.x, `aws_lc_fips_0_13_17_crypto` on 3.x; [usage §10](docs/usage.md#10-which-module-a-build-is)).
+The linkage test looks for the shared library `test_support::FIPS_LIBRARY` names: the backend's build script takes it from aws-lc-rs's link metadata (`DEP_AWS_LC_RS_*_SYS_LIBCRYPTO`) and fails the build unless exactly one such value is reported and it is the bundled, version-prefixed name (`aws_lc_fips_0_14_6_crypto` on 4.x, `aws_lc_fips_0_13_17_crypto` on 3.x; [usage §10](docs/usage.md#10-which-module-a-build-is)).
 
 ## 7. Residuals you must not make worse
 
@@ -182,7 +187,7 @@ Section 9 lists what a policy or profile does not restrict. A change that widens
 
 ## 9. Developer Certificate of Origin
 
-Every commit must carry a `Signed-off-by` line whose name and email match the commit's author, certifying the Developer Certificate of Origin below. `git commit -s` adds it. CI refuses a pull request with any commit that lacks one.
+Every commit must carry a `Signed-off-by` line whose name and email match the commit's author, certifying the Developer Certificate of Origin below. `git commit -s` adds it. CI refuses a pull request with any commit that lacks one, except commits authored by Dependabot or Renovate.
 
 For AI-assisted work, the human who submits the change signs off, and by doing so certifies the DCO for the whole change and takes responsibility for it. An AI tool cannot sign off.
 
@@ -267,4 +272,4 @@ and mutation discovery. Run 3.x coverage and mutation analysis separately,
 without that cfg. Its mutation configuration does not cross into the root
 workspace or rediscover the emitted shared bodies.
 
-The 4.x manifest pins aws-lc-rs 1.20.0, aws-lc-fips-sys 0.14.5 and rcgen 0.14.12, and, as a build-dependency that only constrains resolution, bindgen 0.73.0 (#107; remove per #108). The 3.x manifest pins aws-lc-rs 1.17.4, aws-lc-fips-sys 0.13.17 and rcgen 0.14.9. Both pin rustls 0.23.49 and rustls-webpki 0.103.17. Preserve the explanatory pin comments when updating dependencies. Moving the aws-lc-fips-sys pin changes the module build: update the backend's `build.rs` (the library name and the `DEP_AWS_LC_FIPS_<version>_LIBCRYPTO` key it requires; on 3.x, also re-read the builder's linkage rules its build script copies), then grep the old release in both spellings (for example `0_14_5\|0\.14\.5`; 3.x: `0_13_17\|0\.13\.17`) and update every document that names it. On 4.x, also check the new release's bindgen requirement against the bindgen pin (#108). Dependabot groups aws-lc-rs, aws-lc-fips-sys and rcgen as `fips-module`, apart from rustls and rustls-webpki, so a series move of aws-lc-rs and aws-lc-fips-sys can arrive as one pull request and a module review does not hold up a rustls patch; a move Dependabot cannot resolve, for example while one candidate is inside its cooldown, is made by hand. Why the pins are exact, how an advisory in a pinned crate is released, and when the 3.x backend retires are [decision 0017](docs/decisions/0017-exact-pins-and-3x-retirement.md).
+The 4.x manifest pins aws-lc-rs 1.20.0, aws-lc-fips-sys 0.14.6 and rcgen 0.14.12, and, as a build-dependency that only constrains resolution, bindgen 0.73.0 (#107; remove per #108). The 3.x manifest pins aws-lc-rs 1.17.4, aws-lc-fips-sys 0.13.17 and rcgen 0.14.9. Both pin rustls 0.23.49 and rustls-webpki 0.103.17. Preserve the explanatory pin comments when updating dependencies. Moving the aws-lc-fips-sys pin changes the module build: update the backend's `build.rs` (the library name and the `DEP_AWS_LC_FIPS_<version>_LIBCRYPTO` key it requires; on 3.x, also re-read the builder's linkage rules its build script copies), then grep the old release in both spellings (for example `0_14_6\|0\.14\.6`; 3.x: `0_13_17\|0\.13\.17`) and update every document that names it. On 4.x, also check the new release's bindgen requirement against the bindgen pin (#108). Dependabot groups aws-lc-rs, aws-lc-fips-sys and rcgen as `fips-module`, apart from rustls and rustls-webpki, so a series move of aws-lc-rs and aws-lc-fips-sys can arrive as one pull request and a module review does not hold up a rustls patch; a move Dependabot cannot resolve, for example while one candidate is inside its cooldown, is made by hand. Why the pins are exact, how an advisory in a pinned crate is released, and when the 3.x backend retires are [decision 0017](docs/decisions/0017-exact-pins-and-3x-retirement.md).
