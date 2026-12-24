@@ -85,7 +85,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: ci/cargo-tool-negative.sh
-      - run: ci/cargo-tool.sh install cargo-deny
+      - name: Every tool in ci/cargo-tools.txt installs
+        run: for tool in $(cut -d" " -f1 ci/cargo-tools.txt); do ci/cargo-tool.sh install "$tool"; done
       - run: ci/quality.sh deny crypto-profile-awslc4
 
   deny-3:
