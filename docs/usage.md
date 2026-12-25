@@ -163,6 +163,22 @@ Use the re-exported crate: `crypto_profile_awslc4::rustls`. Don't declare `rustl
 
 `tls::assert_provider_matches(&provider, &policy)` refuses, with `CryptoError::PolicyDrift`, a provider that does not carry exactly the cipher suites, key-exchange groups, handshake schemes and their verifiers, certificate-chain verifiers (`WebPkiSupportedAlgorithms::all`), random source and key provider that `tls::crypto_provider(&policy)` carries, in its order. Each is compared by identity, so a substitute that reports the same codepoint or algorithm identifiers is refused (decision 0018).
 
+**Narrowing the versions.** To offer fewer TLS versions than a policy lists, for example TLS 1.3 only on one deployment, set `versions` before you pass the policy to a builder:
+
+```rust
+let mut policy = r.tls.clone();
+policy.versions = vec![TlsVersion::Tls13];
+let builder = tls::server_builder(&policy)?;
+```
+
+The policy's suites for the other version are dropped, and the builder runs every check `tls::crypto_provider` makes on the narrowed policy. A policy with a peer-certificate rule takes the strict builder instead ("Peer certificate rules" below); give its verifier builder the same narrowed policy. Groups and signature schemes stay as listed, so a client narrowed to TLS 1.3 still lists the RSA PKCS#1 v1.5 schemes its profile has.
+
+A profile's policy cannot gain a version this way: it carries no suite for a version the profile lacks, so the builders refuse it (test `setting_a_policys_versions_narrows_it_and_never_widens_it`).
+
+Do not narrow with rustls's own `with_protocol_versions` on a provider built from the wider policy. The provider keeps the other version's suites, so a client still offers them, and `tls::assert_provider_matches` refuses that provider against the narrowed policy. That route also skips the refusal that sends a policy with a peer-certificate rule to the strict builders.
+
+Narrowing does not make `assert_module_approves` pass: no module has either version `Approved` ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
+
 **Client key shares.** A rustls 0.23.49 client sends key shares in its first ClientHello for the groups its configuration's `kx_selector` chooses. rustls's default, `PostQuantumAndClassical`, chooses by rustls's own post-quantum classification, not by the policy. The builders cannot set the selector, because rustls fills it in their last step, so set it on every client configuration once it is built:
 
 ```rust

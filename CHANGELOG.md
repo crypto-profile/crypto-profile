@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `docs/usage.md` §6 says how to offer fewer TLS versions than a policy lists: set `Policy::versions` before a builder, which runs every check on the narrowed policy (#76). Two conformance tests pin it on both backends.
 - CI builds with the cmake, Go and clang the runner image already has, and downloads only what is missing (`ci/build-tools.sh`, #152). Each job that builds the module used to download about 60 MB of them, which took up to 30 minutes when the Ubuntu mirror was slow.
 
 ## [0.10.4] - 2026-12-25
