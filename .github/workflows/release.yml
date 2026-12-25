@@ -32,7 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/release-lockstep.sh
       - run: ci/package.sh "$RUNNER_TEMP/crates"
 

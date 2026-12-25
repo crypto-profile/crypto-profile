@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: cargo clippy --manifest-path ${{ matrix.build.backend }}/Cargo.toml --all-targets --all-features --locked -- -D warnings
       - if: matrix.build.mode == 'direct'
         run: cargo test --manifest-path ${{ matrix.build.backend }}/Cargo.toml --all-features --locked
@@ -116,7 +116,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/shipped-graph.sh ${{ matrix.backend }}
 
   provider-build-negative:
@@ -145,7 +145,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/openssl-interop.sh ${{ matrix.backend }}
 
   test:
@@ -163,7 +163,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - name: Test
         env:
           DYNAMIC: ${{ matrix.platform.dynamic }}
@@ -183,7 +183,7 @@ jobs:
           rustup toolchain install "$msrv" --profile minimal
           echo "MSRV=$msrv" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: cargo "+$MSRV" check --workspace --all-features --locked
       - run: cargo "+$MSRV" check --manifest-path crypto-profile-awslc3/Cargo.toml --all-features --locked
 
@@ -201,7 +201,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/cargo-tool.sh install cargo-llvm-cov
       - run: sudo mkdir -p /opt/rust/tmp && sudo chown "$USER" /opt/rust/tmp
       - run: ci/quality.sh coverage ${{ matrix.backend }}
@@ -225,7 +225,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/cargo-tool.sh install cargo-mutants
       - run: sudo mkdir -p /opt/rust/tmp && sudo chown "$USER" /opt/rust/tmp
       - run: ci/quality.sh mutants ${{ matrix.backend }} ${{ matrix.shard }}
@@ -238,7 +238,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/backend-links-negative.sh
 
   module-guard-negative:
@@ -249,7 +249,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/module-guard-negative.sh
 
   release-lockstep:
@@ -271,7 +271,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: ci/package.sh "$RUNNER_TEMP/crates"
 
   macro-mutation-smoke:
@@ -282,7 +282,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: sudo mkdir -p /opt/rust/tmp && sudo chown "$USER" /opt/rust/tmp
       - run: ci/macro-mutation-smoke.sh
 
@@ -294,7 +294,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
+      - run: ci/build-tools.sh
       - run: cargo doc --workspace --all-features --no-deps --locked
       - run: cargo doc --manifest-path crypto-profile-awslc3/Cargo.toml --all-features --no-deps --locked
 
