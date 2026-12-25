@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-25
+
 ### Added
 
 - The `kem` module, on both backends, with `EncapsulationKey`, `DecapsulationKey`, `EphemeralDecapsulationKey` and `SharedKey`: ML-KEM (FIPS 203) key generation, encapsulation and decapsulation under a profile (#34, decision 0021). The shared secret never leaves the crate: `SharedKey::derive` runs `kdf::derive` with it as the secret, and `SharedKey::into_aead_key` makes it an AEAD key (AES-256-GCM and ChaCha20-Poly1305 take it whole, AES-128-GCM its first 16 bytes). Keys and shared keys are bound to the profile and options of the `Admitted` they were made under. The crate runs the FIPS 203 §7.2 check on every imported encapsulation key and the §7.3 check on every imported decapsulation key (`docs/usage.md` §20, `docs/profiles.md` section 16).
@@ -48,6 +50,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Both lockfiles take the newest compatible release of every crate that is at least five days old. The interop tests run against OpenSSL 4.1.1, where they ran against 3.5.9, and CI runs on the Ubuntu 26.04 and macOS 26 images.
 - Dependabot now watches transitive crates and the Rust toolchain, and hides only the two bindgen releases with the #107 defect. Renovate watches the versions Dependabot cannot read (`renovate.json`).
 - A release now needs the macOS tests of both backends to have passed on the tagged commit (`ci/macos-tested.sh`). They still run on pull requests but are no longer required to merge, because GitHub often has no macOS arm64 machine to run them.
+- The full mutation run splits the 4.x backend into eight shards (#154). Two of the earlier four reached the job's four-hour limit.
+- `serde_json` 1.0.157, taken in both lockfiles below, fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. `deny.toml` ignores no advisory (#117).
+- Bump `serde_json` from 1.0.154 to 1.0.157 ([#122](https://github.com/crypto-profile/crypto-profile/pull/122))
+- Bump `serde_json` from 1.0.154 to 1.0.157 in `/crypto-profile-awslc3` ([#120](https://github.com/crypto-profile/crypto-profile/pull/120))
+- Bump `rcgen` from 0.14.10 to 0.14.12 ([#121](https://github.com/crypto-profile/crypto-profile/pull/121))
+- Bump `pem` from 4.0.0 to 4.0.1 ([#133](https://github.com/crypto-profile/crypto-profile/pull/133))
+- Bump `pem` from 4.0.0 to 4.0.1 in `/crypto-profile-awslc3` ([#130](https://github.com/crypto-profile/crypto-profile/pull/130))
+- Bump `taiki-e/install-action` from 2.90.8 to 2.90.10 ([#111](https://github.com/crypto-profile/crypto-profile/pull/111))
+- Bump `EmbarkStudios/cargo-deny-action` from 2.1.4 to 2.1.5 and `taiki-e/install-action` from 2.90.10 to 2.90.13 (actions group) ([#113](https://github.com/crypto-profile/crypto-profile/pull/113))
+- Bump `taiki-e/install-action` from 2.90.13 to 2.91.2 ([#119](https://github.com/crypto-profile/crypto-profile/pull/119))
+- Bump `taiki-e/install-action` from 2.91.2 to 2.91.3 ([#138](https://github.com/crypto-profile/crypto-profile/pull/138))
 
 ### Fixed
 
