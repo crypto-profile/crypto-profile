@@ -208,14 +208,17 @@ jobs:
 
   mutants:
     if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    name: mutants (${{ matrix.backend }}, shard ${{ matrix.shard }}/4)
+    name: mutants (${{ matrix.backend }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        backend: [crypto-profile-awslc4, crypto-profile-awslc3]
-        shard: [0, 1, 2, 3]
+        backend: [crypto-profile-awslc4]
+        shard: [0/8, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8]
+        include:
+          - backend: crypto-profile-awslc3
+            shard: 0/1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,7 +228,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cmake golang clang
       - run: ci/cargo-tool.sh install cargo-mutants
       - run: sudo mkdir -p /opt/rust/tmp && sudo chown "$USER" /opt/rust/tmp
-      - run: ci/quality.sh mutants ${{ matrix.backend }} ${{ matrix.shard }}/4
+      - run: ci/quality.sh mutants ${{ matrix.backend }} ${{ matrix.shard }}
 
   backend-links-negative:
     runs-on: ubuntu-26.04
