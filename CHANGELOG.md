@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `docs/usage.md` §6 says how to offer fewer TLS versions than a policy lists: set `Policy::versions` before a builder, which runs every check on the narrowed policy (#76). Two conformance tests pin it on both backends.
 - CI builds with the cmake, Go and clang the runner image already has, and downloads only what is missing (`ci/build-tools.sh`, #152). Each job that builds the module used to download about 60 MB of them, which took up to 30 minutes when the Ubuntu mirror was slow.
 
+### Fixed
+
+- `csr::generate_csr` refuses a key usage the RFC for the key's type does not allow, with `CsrError::KeyUsage`, before anything is signed (#116): `KeyEncipherment` for ECDSA keys (RFC 8813 §3), and `KeyEncipherment` and `KeyAgreement` for Ed25519 (RFC 8410 §5, as replaced by RFC 9295 §3) and ML-DSA-87 keys (RFC 9881 §5). RSA keys may still request all three. Behavior change: a request naming one of these usages for one of these keys was signed, and is now refused.
+
 ## [0.10.4] - 2026-12-25
 
 ### Added

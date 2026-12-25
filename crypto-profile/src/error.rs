@@ -54,6 +54,11 @@ pub enum CsrError {
     InvalidParams,
     /// Signing the request failed.
     Signing,
+    /// A requested key usage that the RFC for the key's type does not allow.
+    KeyUsage {
+        /// The key's algorithm.
+        algorithm: SignatureAlgorithm,
+    },
 }
 
 /// Bounded identity of a peer verifier, independent of certificates and trust anchors.

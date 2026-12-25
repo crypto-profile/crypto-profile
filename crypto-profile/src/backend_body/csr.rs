@@ -1,6 +1,6 @@
 //! Certificate signing requests for a TLS certificate key.
 use crate::tls::CertificateKey;
-use crate::{CryptoError, CsrError};
+use crate::{CryptoError, CsrError, SignatureAlgorithm};
 use std::net::IpAddr;
 
 /// An extended key usage.
@@ -47,10 +47,39 @@ pub struct CsrParams {
     pub key_usage: Vec<KeyUsage>,
 }
 
+fn permits(algorithm: SignatureAlgorithm, usage: KeyUsage) -> bool {
+    use SignatureAlgorithm as S;
+    matches!(
+        (algorithm, usage),
+        (_, KeyUsage::DigitalSignature)
+            | (
+                S::Rsa2048Sha384
+                    | S::Rsa3072Sha384
+                    | S::Rsa4096Sha384
+                    | S::Rsa2048Sha384Pss
+                    | S::Rsa3072Sha384Pss
+                    | S::Rsa4096Sha384Pss,
+                KeyUsage::KeyEncipherment | KeyUsage::KeyAgreement,
+            )
+            | (
+                S::EcdsaP256Sha256 | S::EcdsaP384Sha384 | S::EcdsaP521Sha384 | S::EcdsaP521Sha512,
+                KeyUsage::KeyAgreement,
+            )
+    )
+}
+
 /// A PEM PKCS#10 request for `key`, signed by it; keep the key to request again for it. Refuses
-/// the request's names and parameters (`CryptoError::Csr`), and a key rcgen cannot sign with
-/// (`CsrError::Signing`).
+/// the request's names, parameters and key usages (`CryptoError::Csr`), and a key rcgen cannot
+/// sign with (`CsrError::Signing`).
+///
+/// Every key may request `DigitalSignature`, RSA and ECDSA keys also `KeyAgreement`, and only RSA
+/// keys `KeyEncipherment` (RFC 8813 §3, RFC 9295 §3, RFC 9881 §5). Any other usage is refused
+/// with `CsrError::KeyUsage` before anything is signed.
 pub fn generate_csr(key: &CertificateKey, p: &CsrParams) -> Result<String, CryptoError> {
+    let algorithm = key.algorithm();
+    if !p.key_usage.iter().all(|&u| permits(algorithm, u)) {
+        return Err(CryptoError::Csr(CsrError::KeyUsage { algorithm }));
+    }
     let name = |_| CryptoError::Csr(CsrError::InvalidName);
     let signing = |_| CryptoError::Csr(CsrError::Signing);
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new())
@@ -308,6 +337,86 @@ mod tests {
             _ => None,
         });
         assert_eq!(ku, Some((true, true, true)));
+    }
+
+    #[test]
+    fn a_key_usage_the_keys_rfc_forbids_is_refused() {
+        use KeyUsage::{DigitalSignature, KeyAgreement, KeyEncipherment};
+        // [DigitalSignature, KeyEncipherment, KeyAgreement]
+        let allowed = [
+            (S::MlDsa87, [true, false, false]),
+            (S::EcdsaP256Sha256, [true, false, true]),
+            (S::EcdsaP384Sha384, [true, false, true]),
+            (S::EcdsaP521Sha384, [true, false, true]),
+            (S::EcdsaP521Sha512, [true, false, true]),
+            (S::Ed25519, [true, false, false]),
+            (S::Rsa2048Sha384, [true, true, true]),
+            (S::Rsa3072Sha384, [true, true, true]),
+            (S::Rsa4096Sha384, [true, true, true]),
+        ];
+        let request = |key: &CertificateKey, key_usage: Vec<KeyUsage>| {
+            let params = CsrParams {
+                key_usage,
+                ..Default::default()
+            };
+            generate_csr(key, &params).map(|_| ())
+        };
+        for a in unrestricted().keys {
+            let (_, row) = allowed
+                .iter()
+                .find(|(listed, _)| *listed == a)
+                .unwrap_or_else(|| panic!("{a}: no expected key usages"));
+            let key = key(a);
+            for (usage, ok) in [DigitalSignature, KeyEncipherment, KeyAgreement]
+                .into_iter()
+                .zip(*row)
+            {
+                let want = if ok {
+                    Ok(())
+                } else {
+                    Err(CryptoError::Csr(CsrError::KeyUsage { algorithm: a }))
+                };
+                for usages in [vec![usage], vec![DigitalSignature, usage]] {
+                    assert_eq!(request(&key, usages.clone()), want, "{a} {usages:?}");
+                }
+            }
+        }
+        let mut r = unrestricted();
+        for a in [
+            S::Rsa2048Sha384Pss,
+            S::Rsa3072Sha384Pss,
+            S::Rsa4096Sha384Pss,
+        ] {
+            r.keys.push(a);
+            let key = CertificateKey::generate(&r, a).unwrap();
+            assert_eq!(
+                request(&key, vec![KeyEncipherment, KeyAgreement]),
+                Err(CryptoError::Csr(CsrError::Signing)),
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_allowed_key_usage_reaches_the_request() {
+        use x509_parser::extensions::ParsedExtension;
+        let params = CsrParams {
+            key_usage: vec![KeyUsage::DigitalSignature, KeyUsage::KeyAgreement],
+            ..Default::default()
+        };
+        let pem_text = generate_csr(&key(S::EcdsaP384Sha384), &params).unwrap();
+        let der = der(&pem_text);
+        let (_, csr) = X509CertificationRequest::from_der(&der).unwrap();
+        let flags = csr
+            .requested_extensions()
+            .into_iter()
+            .flatten()
+            .find_map(|e| match e {
+                ParsedExtension::KeyUsage(k) => Some(k.flags),
+                _ => None,
+            });
+        // RFC 5280 §4.2.1.3: digitalSignature is bit 0, keyAgreement bit 4.
+        assert_eq!(flags, Some(1 << 0 | 1 << 4));
     }
 
     #[test]
