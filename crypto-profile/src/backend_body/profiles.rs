@@ -39,6 +39,7 @@ pub fn resolve(profile: Profile, options: Options) -> Result<Resolved, CryptoErr
                 .peer_certificates_match_profile
                 .then(|| crypto_profile::peer_certificate_rule(profile).id),
             refuse_256_bit_curves: options.refuse_256_bit_curves,
+            keep_scheme_order: false,
             versions: s.versions,
             cipher_suites: s.cipher_suites,
             kx_groups: s.kx_groups,
@@ -507,6 +508,7 @@ mod tests {
             Policy {
                 peer_certificate_rule: None,
                 refuse_256_bit_curves: false,
+                keep_scheme_order: false,
                 versions: vec![V::Tls13],
                 cipher_suites: vec![C::Tls13Aes256GcmSha384],
                 kx_groups: vec![K::MlKem1024],
@@ -519,6 +521,26 @@ mod tests {
             empty_profile(resolve(Profile::Bsi, pq())),
             Some((Profile::Bsi, pq(), Family::KxGroup))
         );
+    }
+
+    #[test]
+    fn resolve_never_keeps_the_scheme_order() {
+        assert!(!Policy::default().keep_scheme_order);
+        let mut resolved = 0;
+        for &p in Profile::ALL {
+            for bits in 0..16u8 {
+                let mut o = Options::default();
+                o.pq_key_exchange_required = bits & 1 != 0;
+                o.peer_certificates_match_profile = bits & 2 != 0;
+                o.cnsa1_unclassified_nss = bits & 4 != 0;
+                o.refuse_256_bit_curves = bits & 8 != 0;
+                if let Ok(r) = resolve(p, o) {
+                    assert!(!r.tls.keep_scheme_order, "{p} {o}");
+                    resolved += 1;
+                }
+            }
+        }
+        assert!(resolved > 0);
     }
 
     #[test]
@@ -813,6 +835,7 @@ mod tests {
             tls: Policy {
                 peer_certificate_rule: None,
                 refuse_256_bit_curves: false,
+                keep_scheme_order: false,
                 versions: vec![],
                 cipher_suites: vec![],
                 kx_groups: vec![],

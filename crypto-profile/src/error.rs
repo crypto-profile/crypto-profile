@@ -101,6 +101,8 @@ pub enum TlsError {
     },
     /// The completion policy and verifier differ on refusing 256-bit elliptic curves.
     PeerVerifierCurves,
+    /// The completion policy and verifier carry the handshake signature schemes in different orders.
+    PeerVerifierSchemeOrder,
     /// A peer certificate failed its profile's certificate rule.
     PeerCertificate {
         /// The governing profile.
@@ -130,6 +132,9 @@ impl fmt::Display for TlsError {
             Self::PeerVerifierCurves => {
                 f.write_str("the peer verifier and the policy differ on refusing 256-bit curves")
             }
+            Self::PeerVerifierSchemeOrder => f.write_str(
+                "the peer verifier and the policy carry the signature schemes in different orders",
+            ),
             Self::StrictBuilderRequired { entry_point } => {
                 write!(f, "the peer certificate rule requires tls::{entry_point}")
             }
@@ -146,6 +151,7 @@ impl std::error::Error for TlsError {
             Self::PeerCertificate { violation, .. } => Some(violation),
             Self::IncompatiblePeerVerifier { .. }
             | Self::PeerVerifierCurves
+            | Self::PeerVerifierSchemeOrder
             | Self::StrictBuilderRequired { .. }
             | Self::ProtocolVersions
             | Self::PrivateKey
@@ -681,6 +687,16 @@ mod tests {
             CryptoError::Tls(TlsError::PrivateKey).to_string(),
             "the TLS configuration was refused: PrivateKey"
         );
+    }
+
+    #[test]
+    fn the_scheme_order_refusal_text_is_pinned() {
+        let e = TlsError::PeerVerifierSchemeOrder;
+        assert_eq!(
+            e.to_string(),
+            "the peer verifier and the policy carry the signature schemes in different orders"
+        );
+        assert!(std::error::Error::source(&e).is_none());
     }
 
     #[test]

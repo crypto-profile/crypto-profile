@@ -1,7 +1,7 @@
 // Error mapping adapted from rustls 0.23.49, Copyright (c) 2016 Joseph Birr-Pixton,
 // MIT license. See LICENSE-THIRD-PARTY.
 //! TLS configuration from a [`Policy`]: which versions, cipher suites, key-exchange groups and
-//! handshake signature schemes a provider carries, in preference order.
+//! handshake signature schemes a provider carries, and in what order.
 use crate::signature::KeyPair;
 use crate::{
     Algorithm, CipherSuite as C, CryptoError, Family, KxGroup as K, Resolved, SignatureAlgorithm,
@@ -15,8 +15,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use zeroize::Zeroizing;
 
-/// What a TLS configuration may use: versions, suites and groups in preference order, and a set
-/// of signature schemes. No list may name an entry twice.
+/// What a TLS configuration may use: versions, suites and groups in preference order, and
+/// signature schemes, a set unless `keep_scheme_order` is set. No list may name an entry twice.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub struct Policy {
@@ -31,7 +31,7 @@ pub struct Policy {
     /// algorithms: the provider verifies those with every algorithm the module does not refuse
     /// (decision 0018), less the ones `refuse_256_bit_curves` removes. A provider carries them in
     /// [`TlsSignatureScheme::preference`](T::preference) order, the order every profile lists them
-    /// in, whatever order they are given in.
+    /// in, whatever order they are given in, unless `keep_scheme_order` is set.
     pub signature_schemes: Vec<T>,
     /// Canonical peer-certificate restrictions; hand-written policies default to none.
     pub peer_certificate_rule: Option<crypto_profile::PeerCertificateRuleId>,
@@ -40,6 +40,17 @@ pub struct Policy {
     /// not name them, and its provider carries no verifier for a P-256 or Ed25519 key, so a peer's
     /// certification path or handshake signature that needs one is refused.
     pub refuse_256_bit_curves: bool,
+    /// Carry `signature_schemes` in the order listed, not in preference order: in the provider's
+    /// scheme mapping and in both verifiers built from the policy, so in a client's
+    /// `signature_algorithms` and a server's CertificateRequest. Only the order changes: the
+    /// schemes accepted, the refusals and the peer-certificate rule stay the same, and rustls's
+    /// signer still picks the scheme this side's key signs with from the peer's offer. `resolve`
+    /// sets it to `false`.
+    ///
+    /// Each listed order that is not preference order leaks one verifier table and one key
+    /// provider for the life of the process, per peer-certificate rule and setting of
+    /// `refuse_256_bit_curves`. Set it in configuration, not from per-connection values.
+    pub keep_scheme_order: bool,
 }
 
 pub(crate) use crate::provider::assembly::group as rustls_group;
@@ -163,6 +174,14 @@ fn scheme_set(schemes: &[T]) -> Result<SchemeSet, CryptoError> {
     Ok(SchemeSet { bits, ordered })
 }
 
+fn scheme_order(p: &Policy) -> Vec<T> {
+    let mut order = p.signature_schemes.clone();
+    if !p.keep_scheme_order {
+        order.sort_by_key(|t| t.preference());
+    }
+    order
+}
+
 #[derive(Clone, Copy)]
 struct Tables {
     verification: &'static WebPkiSupportedAlgorithms,
@@ -176,8 +195,16 @@ struct TableKey {
     refuse_256_bit_curves: bool,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ListedKey {
+    order: Vec<T>,
+    rule: Option<crypto_profile::PeerCertificateRuleId>,
+    refuse_256_bit_curves: bool,
+}
+
 static TABLES: OnceLock<Mutex<HashMap<TableKey, Tables>>> = OnceLock::new();
 static STRICT_TABLES: OnceLock<Mutex<HashMap<TableKey, Tables>>> = OnceLock::new();
+static LISTED_TABLES: OnceLock<Mutex<HashMap<ListedKey, Tables>>> = OnceLock::new();
 
 fn tables_for_rule(
     set: &SchemeSet,
@@ -201,6 +228,28 @@ fn tables_for_rule(
         },
         set,
     )
+}
+
+fn tables_for_policy(p: &Policy, set: &SchemeSet) -> Result<Tables, CryptoError> {
+    let order = scheme_order(p);
+    if order == set.ordered {
+        return tables_for_rule(set, p.peer_certificate_rule, p.refuse_256_bit_curves);
+    }
+    let mut cache = LISTED_TABLES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let key = ListedKey {
+        order,
+        rule: p.peer_certificate_rule,
+        refuse_256_bit_curves: p.refuse_256_bit_curves,
+    };
+    if let Some(t) = cache.get(&key).copied() {
+        return Ok(t);
+    }
+    let t = build_tables(&key.order, key.refuse_256_bit_curves)?;
+    cache.insert(key, t);
+    Ok(t)
 }
 
 #[cfg(test)]
@@ -231,22 +280,27 @@ fn cached_tables(
     if let Some(t) = cache.get(&key).copied() {
         return Ok(t);
     }
+    let t = build_tables(&set.ordered, key.refuse_256_bit_curves)?;
+    cache.insert(key, t);
+    Ok(t)
+}
+
+fn build_tables(order: &[T], refuse_256_bit_curves: bool) -> Result<Tables, CryptoError> {
     let base = base_provider();
     let verify = base.signature_verification_algorithms;
-    let mut mapping = select_schemes(verify.mapping, &set.ordered)?;
+    let mut mapping = select_schemes(verify.mapping, order)?;
     let mut all = verify.all;
-    let schemes: Vec<_> = set
-        .ordered
+    let schemes: Vec<_> = order
         .iter()
         .map(|t| rustls_scheme(*t))
         .collect::<Result<_, _>>()?;
-    if key.refuse_256_bit_curves {
+    if refuse_256_bit_curves {
         all = without_256_bit_curves(all);
         for (_, verifiers) in &mut mapping {
             *verifiers = without_256_bit_curves(verifiers);
         }
     }
-    let t = Tables {
+    Ok(Tables {
         verification: Box::leak(Box::new(WebPkiSupportedAlgorithms {
             all,
             mapping: Box::leak(mapping.into_boxed_slice()),
@@ -255,9 +309,7 @@ fn cached_tables(
             base: base.key_provider,
             schemes: Box::leak(schemes.into_boxed_slice()),
         })),
-    };
-    cache.insert(key, t);
-    Ok(t)
+    })
 }
 
 fn no_duplicate<X: Copy + PartialEq>(
@@ -361,7 +413,7 @@ pub fn crypto_provider(p: &Policy) -> Result<CryptoProvider, CryptoError> {
             return Err(refuse(Family::SignatureScheme));
         }
     }
-    let tables = tables_for_rule(&schemes, p.peer_certificate_rule, p.refuse_256_bit_curves)?;
+    let tables = tables_for_policy(p, &schemes)?;
     Ok(CryptoProvider {
         cipher_suites: suites,
         kx_groups: p
@@ -720,6 +772,7 @@ struct VerifierConfig {
     algorithms: WebPkiSupportedAlgorithms,
     identity: PeerVerifierIdentity,
     refuse_256_bit_curves: bool,
+    scheme_order: Vec<T>,
     peer_identity: Option<Arc<dyn PeerIdentity>>,
 }
 
@@ -735,6 +788,7 @@ impl VerifierConfig {
             algorithms: provider.signature_verification_algorithms,
             identity: identity(p)?,
             refuse_256_bit_curves: p.refuse_256_bit_curves,
+            scheme_order: scheme_order(p),
             peer_identity: None,
         })
     }
@@ -772,18 +826,35 @@ fn identity(p: &Policy) -> Result<PeerVerifierIdentity, CryptoError> {
     })
 }
 
-fn compatible(p: &Policy, verifier: &VerifierConfig) -> Result<(), CryptoError> {
-    let (expected, actual) = (identity(p)?, verifier.identity);
-    if p.peer_certificate_rule.is_none() || expected != actual {
+fn matches_verifier(
+    p: &Policy,
+    expected: PeerVerifierIdentity,
+    verifier: &VerifierConfig,
+) -> Result<(), CryptoError> {
+    if expected != verifier.identity {
         return Err(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
             expected,
-            actual,
+            actual: verifier.identity,
         }));
     }
     if p.refuse_256_bit_curves != verifier.refuse_256_bit_curves {
         return Err(CryptoError::Tls(TlsError::PeerVerifierCurves));
     }
+    if scheme_order(p) != verifier.scheme_order {
+        return Err(CryptoError::Tls(TlsError::PeerVerifierSchemeOrder));
+    }
     Ok(())
+}
+
+fn compatible(p: &Policy, verifier: &VerifierConfig) -> Result<(), CryptoError> {
+    let expected = identity(p)?;
+    if p.peer_certificate_rule.is_none() {
+        return Err(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
+            expected,
+            actual: verifier.identity,
+        }));
+    }
+    matches_verifier(p, expected, verifier)
 }
 
 fn rule_profile(rule: PeerCertificateRuleId) -> Result<crate::Profile, rustls::Error> {
@@ -946,7 +1017,8 @@ impl ProfileVerifier {
     }
 }
 
-/// An owned server-certificate verifier bound to its rule, handshake schemes and `refuse_256_bit_curves`.
+/// An owned server-certificate verifier bound to its rule, handshake schemes, their order and
+/// `refuse_256_bit_curves`.
 #[derive(Debug)]
 pub struct ServerVerifierHandle {
     verifier: ProfileServerVerifier,
@@ -1027,7 +1099,8 @@ impl ServerCertVerifier for ProfileServerVerifier {
     }
 }
 
-/// An owned client-certificate verifier bound to its rule, handshake schemes and `refuse_256_bit_curves`.
+/// An owned client-certificate verifier bound to its rule, handshake schemes, their order and
+/// `refuse_256_bit_curves`.
 #[derive(Debug)]
 pub struct ClientVerifierHandle {
     verifier: ProfileClientVerifier,
@@ -1041,7 +1114,7 @@ struct ProfileClientVerifier {
 }
 
 impl ClientVerifierHandle {
-    /// The canonical handshake signature schemes this verifier accepts.
+    /// The handshake signature schemes this verifier accepts, in the order its policy carries.
     pub fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.verifier.supported_verify_schemes()
     }
@@ -1313,8 +1386,8 @@ impl From<Arc<dyn ClientCertVerifier>> for ClientVerifierInput {
     }
 }
 
-/// Completes a client builder with an owned verifier matching the policy's rule, scheme set and
-/// `refuse_256_bit_curves`. Set the
+/// Completes a client builder with an owned verifier matching the policy's rule, scheme set,
+/// `refuse_256_bit_curves` and scheme order. Set the
 /// built configuration's `kx_selector` to [`KEY_SHARES`]; [`assert_key_shares`] checks it.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
@@ -1345,8 +1418,8 @@ pub fn strict_client_builder(
     )
 }
 
-/// Completes a server builder with an owned verifier matching the policy's rule, scheme set and
-/// `refuse_256_bit_curves`.
+/// Completes a server builder with an owned verifier matching the policy's rule, scheme set,
+/// `refuse_256_bit_curves` and scheme order.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
 #[expect(clippy::disallowed_methods)]
@@ -1707,6 +1780,7 @@ mod tests {
         Policy {
             peer_certificate_rule: None,
             refuse_256_bit_curves: false,
+            keep_scheme_order: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: kx.to_vec(),
@@ -4024,6 +4098,7 @@ mod tests {
         Policy {
             peer_certificate_rule: None,
             refuse_256_bit_curves: false,
+            keep_scheme_order: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: kx.to_vec(),
@@ -5130,5 +5205,399 @@ mod tests {
         )
         .unwrap();
         assert_eq!(n.kx, K::X25519MlKem768);
+    }
+
+    const STOCK: [T; 10] = [
+        T::EcdsaNistp384Sha384,
+        T::EcdsaNistp256Sha256,
+        T::EcdsaNistp521Sha512,
+        T::Ed25519,
+        T::RsaPssSha512,
+        T::RsaPssSha384,
+        T::RsaPssSha256,
+        T::RsaPkcs1Sha512,
+        T::RsaPkcs1Sha384,
+        T::RsaPkcs1Sha256,
+    ];
+    const STOCK_WIRE: [u16; 10] = [
+        0x0503, 0x0403, 0x0603, 0x0807, 0x0806, 0x0805, 0x0804, 0x0601, 0x0501, 0x0401,
+    ];
+    const CANON_WIRE: [u16; 10] = [
+        0x0503, 0x0403, 0x0603, 0x0807, 0x0805, 0x0806, 0x0804, 0x0501, 0x0601, 0x0401,
+    ];
+
+    fn wire(schemes: &[rustls::SignatureScheme]) -> Vec<u16> {
+        schemes.iter().map(|s| cp(s.to_array())).collect()
+    }
+
+    fn mapping_wire(p: &CryptoProvider) -> Vec<u16> {
+        p.signature_verification_algorithms
+            .mapping
+            .iter()
+            .map(|(s, _)| cp(s.to_array()))
+            .collect()
+    }
+
+    fn listed13(schemes: &[T], keep: bool) -> Policy {
+        Policy {
+            keep_scheme_order: keep,
+            ..lit(
+                &[V::Tls13],
+                &[C::Tls13Aes256GcmSha384],
+                &[K::Secp384r1],
+                schemes,
+            )
+        }
+    }
+
+    fn p384_roots() -> Arc<rustls::RootCertStore> {
+        Arc::new(
+            crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384)
+                .unwrap()
+                .roots,
+        )
+    }
+
+    #[test]
+    fn a_policy_keeping_its_order_carries_it_in_the_provider_and_both_verifiers() {
+        use rustls::pki_types::alg_id;
+        let roots = p384_roots();
+        let carried = |p: &Policy| {
+            let server = server_cert_verifier_builder(roots.clone(), p)
+                .unwrap()
+                .build()
+                .unwrap();
+            let client = client_cert_verifier_builder(roots.clone(), p)
+                .unwrap()
+                .build()
+                .unwrap();
+            [
+                mapping_wire(&crypto_provider(p).unwrap()),
+                wire(&server.supported_verify_schemes()),
+                wire(&client.supported_verify_schemes()),
+            ]
+        };
+        assert_eq!(
+            carried(&listed13(&STOCK, true)),
+            [STOCK_WIRE; 3].map(|w| w.to_vec())
+        );
+        assert_eq!(
+            carried(&listed13(&STOCK, false)),
+            [CANON_WIRE; 3].map(|w| w.to_vec())
+        );
+        let refusing = Policy {
+            refuse_256_bit_curves: true,
+            ..listed13(
+                &[
+                    T::RsaPssSha512,
+                    T::EcdsaNistp521Sha512,
+                    T::EcdsaNistp384Sha384,
+                    T::RsaPssSha256,
+                ],
+                true,
+            )
+        };
+        assert_eq!(
+            carried(&refusing),
+            [[0x0806, 0x0603, 0x0503, 0x0804]; 3].map(|w| w.to_vec())
+        );
+        let small = [alg_id::ECDSA_P256, alg_id::ED25519];
+        let v = crypto_provider(&refusing)
+            .unwrap()
+            .signature_verification_algorithms;
+        for (scheme, verifiers) in v.mapping {
+            assert!(!verifiers.is_empty(), "{scheme:?}");
+            assert!(
+                verifiers
+                    .iter()
+                    .all(|a| !small.contains(&a.public_key_alg_id())),
+                "{scheme:?}"
+            );
+        }
+        assert!(
+            v.all
+                .iter()
+                .all(|a| !small.contains(&a.public_key_alg_id()))
+        );
+    }
+
+    #[test]
+    fn the_client_hello_lists_signature_algorithms_in_the_policys_order() {
+        let roots = p384_roots();
+        for (keep, want) in [(true, STOCK_WIRE), (false, CANON_WIRE)] {
+            let p = listed13(&STOCK, keep);
+            let mut cfg = client_builder(&p)
+                .unwrap()
+                .dangerous()
+                .with_custom_certificate_verifier(
+                    server_cert_verifier_builder(roots.clone(), &p)
+                        .unwrap()
+                        .build()
+                        .unwrap(),
+                )
+                .with_no_client_auth();
+            cfg.kx_selector = KEY_SHARES;
+            let mut client = rustls::ClientConnection::new(
+                Arc::new(cfg),
+                ServerName::try_from("localhost").unwrap(),
+            )
+            .unwrap();
+            let mut hello = Vec::new();
+            client.write_tls(&mut hello).unwrap();
+            let mut acceptor = rustls::server::Acceptor::default();
+            acceptor.read_tls(&mut hello.as_slice()).unwrap();
+            let accepted = acceptor.accept().map_err(|(e, _)| e).unwrap().unwrap();
+            assert_eq!(
+                wire(accepted.client_hello().signature_schemes()),
+                want,
+                "{keep}"
+            );
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct OfferedToClient(std::sync::Mutex<Vec<Vec<u16>>>);
+
+    impl rustls::client::ResolvesClientCert for OfferedToClient {
+        fn resolve(
+            &self,
+            _: &[&[u8]],
+            sigschemes: &[rustls::SignatureScheme],
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            self.0.lock().unwrap().push(wire(sigschemes));
+            None
+        }
+
+        fn has_certs(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_certificate_request_lists_signature_algorithms_in_the_policys_order() {
+        let pki = crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384).unwrap();
+        let roots = Arc::new(pki.roots.clone());
+        let listed = [
+            T::RsaPssSha512,
+            T::RsaPssSha384,
+            T::EcdsaNistp384Sha384,
+            T::RsaPssSha256,
+        ];
+        let client_policy = one13(K::Secp384r1);
+        for (keep, want) in [
+            (true, [0x0806, 0x0805, 0x0503, 0x0804]),
+            (false, [0x0503, 0x0805, 0x0806, 0x0804]),
+        ] {
+            let p = listed13(&listed, keep);
+            let server = server_builder(&p)
+                .unwrap()
+                .with_client_cert_verifier(
+                    client_cert_verifier_builder(roots.clone(), &p)
+                        .unwrap()
+                        .allow_unauthenticated()
+                        .build()
+                        .unwrap(),
+                )
+                .with_single_cert(
+                    pki.chain.clone(),
+                    PrivateKeyDer::Pkcs8(pki.key.to_pkcs8_der().unwrap().to_vec().into()),
+                )
+                .unwrap();
+            let offered = Arc::new(OfferedToClient::default());
+            let mut client = client_builder(&client_policy)
+                .unwrap()
+                .dangerous()
+                .with_custom_certificate_verifier(
+                    server_cert_verifier_builder(roots.clone(), &client_policy)
+                        .unwrap()
+                        .build()
+                        .unwrap(),
+                )
+                .with_client_cert_resolver(offered.clone());
+            client.kx_selector = KEY_SHARES;
+            crate::test_support::drive_typed(client, server).unwrap();
+            assert_eq!(*offered.0.lock().unwrap(), [want.to_vec()], "{keep}");
+        }
+    }
+
+    #[test]
+    fn keeping_the_order_changes_only_the_order() {
+        let (on, off) = (listed13(&STOCK, true), listed13(&STOCK, false));
+        let v = crypto_provider(&on)
+            .unwrap()
+            .signature_verification_algorithms;
+        let w = crypto_provider(&off)
+            .unwrap()
+            .signature_verification_algorithms;
+        assert_eq!(v.mapping.len(), w.mapping.len());
+        for (scheme, verifiers) in v.mapping {
+            let (_, theirs) = w.mapping.iter().find(|(s, _)| s == scheme).unwrap();
+            assert!(same(verifiers, theirs), "{scheme:?}");
+        }
+        assert!(same(v.all, w.all));
+        assert_eq!(identity(&on), identity(&off));
+        for p in [&on, &off] {
+            let dup = Policy {
+                signature_schemes: [&STOCK[..], &[T::Ed25519, T::EcdsaNistp384Sha384]].concat(),
+                ..p.clone()
+            };
+            assert_eq!(
+                crypto_provider(&dup).err(),
+                Some(CryptoError::PolicyDuplicate(Algorithm::Scheme(T::Ed25519)))
+            );
+            let refusing = Policy {
+                refuse_256_bit_curves: true,
+                ..p.clone()
+            };
+            assert_eq!(
+                crypto_provider(&refusing).err(),
+                Some(CryptoError::PolicyRefusesCurve(Algorithm::Scheme(
+                    T::EcdsaNistp256Sha256
+                )))
+            );
+        }
+        let offer = [T::RsaPssSha256, T::RsaPssSha384, T::RsaPssSha512];
+        let a = S::Rsa3072Sha384;
+        assert!(chosen(&on, a, &offer).is_some());
+        assert_eq!(chosen(&on, a, &offer), chosen(&off, a, &offer));
+        assert_eq!(
+            handshake(&on, &on, a).unwrap().scheme,
+            handshake(&off, &off, a).unwrap().scheme
+        );
+    }
+
+    #[test]
+    fn two_orders_share_a_provider_unless_the_policy_keeps_its_order() {
+        let keep = |schemes: &[T], keep| Policy {
+            keep_scheme_order: keep,
+            ..with_schemes(schemes.to_vec())
+        };
+        let q = [
+            T::RsaPssSha384,
+            T::EcdsaNistp521Sha512,
+            T::EcdsaNistp384Sha384,
+        ];
+        let r = [
+            T::EcdsaNistp521Sha512,
+            T::EcdsaNistp384Sha384,
+            T::RsaPssSha384,
+        ];
+        let canonical = [
+            T::EcdsaNistp384Sha384,
+            T::EcdsaNistp521Sha512,
+            T::RsaPssSha384,
+        ];
+        let matches =
+            |a: &Policy, b: &Policy| assert_provider_matches(&crypto_provider(a).unwrap(), b);
+        let drift = Err(CryptoError::PolicyDrift);
+        for (x, y, want) in [
+            (keep(&q, false), keep(&r, false), Ok(())),
+            (keep(&q, true), keep(&r, true), drift),
+            (keep(&q, true), keep(&q, false), drift),
+            (keep(&canonical, true), keep(&q, false), Ok(())),
+        ] {
+            assert_eq!(matches(&x, &y), want, "{x:?} {y:?}");
+            assert_eq!(matches(&y, &x), want, "{y:?} {x:?}");
+        }
+        let provider = |p: &Policy| crypto_provider(p).unwrap();
+        assert!(std::ptr::eq(
+            provider(&keep(&canonical, true))
+                .signature_verification_algorithms
+                .mapping,
+            provider(&keep(&q, false))
+                .signature_verification_algorithms
+                .mapping
+        ));
+        let (a, b) = (provider(&keep(&q, true)), provider(&keep(&q, true)));
+        assert!(std::ptr::eq(
+            a.signature_verification_algorithms.mapping,
+            b.signature_verification_algorithms.mapping
+        ));
+        assert!(std::ptr::addr_eq(a.key_provider, b.key_provider));
+        let ruled = Policy {
+            peer_certificate_rule: Some(PeerCertificateRuleId::Cnsa1),
+            ..keep(&q, true)
+        };
+        let refusing = Policy {
+            refuse_256_bit_curves: true,
+            ..keep(&q, true)
+        };
+        for other in [ruled, refusing] {
+            let c = provider(&other);
+            assert_eq!(mapping_wire(&c), mapping_wire(&a), "{other:?}");
+            assert!(
+                !std::ptr::addr_eq(a.key_provider, c.key_provider),
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_strict_builder_refuses_a_verifier_with_another_scheme_order() {
+        let roots = p384_roots();
+        let ruled = |schemes: &[T], keep| Policy {
+            peer_certificate_rule: Some(PeerCertificateRuleId::Cnsa1),
+            keep_scheme_order: keep,
+            signature_schemes: schemes.to_vec(),
+            ..one13(K::Secp384r1)
+        };
+        let listed = [T::RsaPssSha384, T::EcdsaNistp384Sha384];
+        let a = ruled(&listed, true);
+        let b = ruled(&listed, false);
+        let c = ruled(&[T::EcdsaNistp384Sha384, T::RsaPssSha384], true);
+        let both = |completion: &Policy, built: &Policy| {
+            let server = server_cert_verifier_builder(roots.clone(), built)
+                .unwrap()
+                .build()
+                .unwrap();
+            let client = client_cert_verifier_builder(roots.clone(), built)
+                .unwrap()
+                .build()
+                .unwrap();
+            (
+                strict_client_builder(completion, server).err(),
+                strict_server_builder(completion, client).err(),
+            )
+        };
+        let order = Some(CryptoError::Tls(TlsError::PeerVerifierSchemeOrder));
+        for completion in [&a, &b, &c] {
+            for built in [&a, &b, &c] {
+                let want = ((completion == &a) != (built == &a))
+                    .then_some(order)
+                    .flatten();
+                assert_eq!(
+                    both(completion, built),
+                    (want, want),
+                    "{completion:?} {built:?}"
+                );
+            }
+        }
+        let unusable = Policy {
+            versions: vec![],
+            ..a.clone()
+        };
+        assert_eq!(both(&unusable, &b), (order, order));
+        let curves = Some(CryptoError::Tls(TlsError::PeerVerifierCurves));
+        let refusing = Policy {
+            refuse_256_bit_curves: true,
+            ..b.clone()
+        };
+        assert_eq!(both(&a, &refusing), (curves, curves));
+        let narrow = ruled(&[T::EcdsaNistp384Sha384], false);
+        let set = Some(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
+            expected: identity(&a).unwrap(),
+            actual: identity(&narrow).unwrap(),
+        }));
+        assert_eq!(both(&a, &narrow), (set, set));
+        let ruleless = Policy {
+            peer_certificate_rule: None,
+            ..a.clone()
+        };
+        let id = identity(&ruleless).unwrap();
+        let no_rule = Some(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
+            expected: id,
+            actual: id,
+        }));
+        assert_eq!(both(&ruleless, &ruleless), (no_rule, no_rule));
     }
 }

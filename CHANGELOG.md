@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `tls::Policy::keep_scheme_order`, on both backends (#74). A policy that sets it carries `signature_schemes` in the order listed, in its provider and in both verifiers built from it, so a client's `signature_algorithms` and a server's CertificateRequest list them in that order; with it off, they stay in `TlsSignatureScheme::preference` order. Only the order changes. It defaults to `false`, and `resolve` never sets it. Each listed order that is not preference order leaks one verifier table and one key provider for the life of the process (`docs/usage.md` §6, §11).
+- `TlsError::PeerVerifierSchemeOrder`: `tls::strict_client_builder` and `tls::strict_server_builder` refuse a verifier handle that carries the signature schemes in another order than the policy, after the `PeerVerifierCurves` check.
+
 ### Changed
 
 - `docs/usage.md` §6 says how to offer fewer TLS versions than a policy lists: set `Policy::versions` before a builder, which runs every check on the narrowed policy (#76). Two conformance tests pin it on both backends.
