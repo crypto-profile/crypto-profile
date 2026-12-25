@@ -18,6 +18,8 @@ See [profiles](../profiles.md#9-impact-of-peer-certificate-enforcement) for the 
 
 *(Amended 2026-12-24, #147, [decision 0023](0023-refusing-256-bit-curves.md): a handle must also match the policy on `refuse_256_bit_curves`, or the strict builders return `TlsError::PeerVerifierCurves`, and the cache is keyed by that setting too.)*
 
+*(Amended 2026-12-25, #74 and #75, [decision 0024](0024-client-config-and-listed-scheme-order.md): a handle must also carry the policy's scheme order, or the strict builders return `TlsError::PeerVerifierSchemeOrder`. `tls::client_config` checks a handle the same way, for a policy with or without a rule.)*
+
 ## Consequences
 
 Mixed PKIs can continue with the default; strict deployments can enforce the cited rules. The verifier inspects the exact path selected after baseline and revocation validation. A non-compliant selected path is refused even if a compliant alternative exists. Code driving rustls directly bypasses enforcement; `crypto_provider` alone is insufficient. Adoption makes consistent policy easy. Never share server session storage or ticket keys between configurations with different peer-certificate rules: resumed sessions skip certificate verification. Default stores are isolated. Dual-signature and composite certificates are unsupported.

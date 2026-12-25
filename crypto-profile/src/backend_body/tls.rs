@@ -757,8 +757,32 @@ fn admit_certificate_key(r: &Resolved, a: SignatureAlgorithm) -> Result<(), Cryp
 /// ```
 mod certificate_keys_do_not_sign {}
 
+/// `client_config` takes the crate's own server-verifier handle, not any `ServerCertVerifier`.
+/// This block compiles, and holds every import, path and call the `compile_fail` block below
+/// makes before its last line:
+///
+#[doc = concat!("```no_run\nuse ", env!("CARGO_CRATE_NAME"), "::{Options, Profile, resolve, rustls, tls};")]
+/// use std::sync::Arc;
+/// let r = resolve(Profile::Fips1403, Options::default()).unwrap();
+/// let roots = tls::roots_from_pem(&std::fs::read("roots.pem").unwrap()).unwrap();
+/// let verifier = tls::server_cert_verifier_builder(roots, &r.tls).unwrap().build().unwrap();
+/// let opaque: Arc<dyn rustls::client::danger::ServerCertVerifier> = verifier.clone();
+/// let cfg = tls::client_config(&r.tls, verifier, None);
+/// ```
+///
+#[doc = concat!("```compile_fail,E0308\nuse ", env!("CARGO_CRATE_NAME"), "::{Options, Profile, resolve, rustls, tls};")]
+/// use std::sync::Arc;
+/// let r = resolve(Profile::Fips1403, Options::default()).unwrap();
+/// let roots = tls::roots_from_pem(&std::fs::read("roots.pem").unwrap()).unwrap();
+/// let verifier = tls::server_cert_verifier_builder(roots, &r.tls).unwrap().build().unwrap();
+/// let opaque: Arc<dyn rustls::client::danger::ServerCertVerifier> = verifier.clone();
+/// let cfg = tls::client_config(&r.tls, opaque, None);
+/// ```
+mod client_config_takes_the_crates_handle {}
+
 use crate::{PeerCertificateRuleId, PeerVerifierIdentity};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 
@@ -1018,7 +1042,8 @@ impl ProfileVerifier {
 }
 
 /// An owned server-certificate verifier bound to its rule, handshake schemes, their order and
-/// `refuse_256_bit_curves`.
+/// `refuse_256_bit_curves`. [`strict_client_builder`] and [`client_config`] check all four
+/// against their policy.
 #[derive(Debug)]
 pub struct ServerVerifierHandle {
     verifier: ProfileServerVerifier,
@@ -1389,9 +1414,10 @@ impl From<Arc<dyn ClientCertVerifier>> for ClientVerifierInput {
 /// Completes a client builder with an owned verifier matching the policy's rule, scheme set,
 /// `refuse_256_bit_curves` and scheme order. Set the
 /// built configuration's `kx_selector` to [`KEY_SHARES`]; [`assert_key_shares`] checks it.
+/// [`client_config`] checks the handle the same way, takes a policy without a rule too, and sets
+/// the selector itself.
 ///
 /// Direct-rustls bypass: callers configuring rustls directly bypass crate enforcement.
-#[expect(clippy::disallowed_methods)]
 pub fn strict_client_builder(
     p: &Policy,
     verifier: impl Into<ServerVerifierInput>,
@@ -1409,6 +1435,15 @@ pub fn strict_client_builder(
             }));
         }
     };
+    verified_client_builder(p, verifier)
+}
+
+#[expect(clippy::disallowed_methods)]
+fn verified_client_builder(
+    p: &Policy,
+    verifier: Arc<ServerVerifierHandle>,
+) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>, CryptoError>
+{
     Ok(
         rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider(p)?))
             .with_protocol_versions(&versions(p)?)
@@ -1416,6 +1451,125 @@ pub fn strict_client_builder(
             .dangerous()
             .with_custom_certificate_verifier(verifier),
     )
+}
+
+/// A client configuration on `p` that verifies the server with `verifier` and, when `identity`
+/// is `Some`, authenticates with it. `p` may carry a peer-certificate rule or none. It refuses, in
+/// this order: a duplicate scheme, or a group or scheme `refuse_256_bit_curves` refuses, in `p`;
+/// a handle whose rule or handshake-scheme set differs from `p`'s
+/// (`TlsError::IncompatiblePeerVerifier`), then one whose `refuse_256_bit_curves` setting differs
+/// (`TlsError::PeerVerifierCurves`), then one that carries the schemes in another order
+/// (`TlsError::PeerVerifierSchemeOrder`); anything [`crypto_provider`] refuses for `p`; and an
+/// `identity` whose chain is empty or whose end-entity certificate does not carry its key, or
+/// whose key has no public key (`TlsError::KeyMismatch`).
+///
+/// The configuration's `kx_selector` is [`KEY_SHARES`]. Every other field is as rustls builds it,
+/// so ALPN is off until you set `alpn_protocols`. Revocation, unknown revocation status, CRL
+/// expiration and a [`PeerIdentity`] are set on [`server_cert_verifier_builder`] before the handle
+/// is built. Take `identity` from [`Resolved::certified_key`](crate::Resolved::certified_key)
+/// under the same policy: the crate cannot see which policy a `CertifiedKey` was loaded under.
+///
+#[doc = concat!("```no_run\nuse ", env!("CARGO_CRATE_NAME"), "::{Options, Profile, resolve, tls};")]
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let r = resolve(Profile::Fips1403, Options::default())?;
+/// let roots = tls::roots_from_pem(&std::fs::read("/etc/pki/corporate-roots.pem")?)?;
+/// let verifier = tls::server_cert_verifier_builder(roots, &r.tls)?.build()?;
+/// let mut cfg = tls::client_config(&r.tls, verifier, None)?;
+/// cfg.alpn_protocols = vec![b"h2".to_vec()];
+/// # Ok(())
+/// # }
+/// ```
+pub fn client_config(
+    p: &Policy,
+    verifier: Arc<ServerVerifierHandle>,
+    identity: Option<rustls::sign::CertifiedKey>,
+) -> Result<rustls::ClientConfig, CryptoError> {
+    matches_verifier(p, self::identity(p)?, &verifier.verifier.0.config)?;
+    let builder = verified_client_builder(p, verifier)?;
+    let mut cfg = match identity {
+        None => builder.with_no_client_auth(),
+        Some(key) => {
+            key.keys_match()
+                .map_err(|_| CryptoError::Tls(TlsError::KeyMismatch))?;
+            builder.with_client_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(key)))
+        }
+    };
+    cfg.kx_selector = KEY_SHARES;
+    Ok(cfg)
+}
+
+/// A root store holding every certificate in the PEM bundle `pem`, in order, parsed with
+/// `rustls::pki_types::pem` after a check of the bundle's lines. Text outside the sections, such
+/// as comments, is ignored. It refuses an input with no section with `TlsError::RootBundleEmpty`,
+/// and with `TlsError::RootBundleEntry { index }`, where `index` counts sections from 0:
+/// - a line holding `-----BEGIN` or `-----END` that, without its trailing spaces, is not
+///   exactly `-----BEGIN CERTIFICATE-----` or `-----END CERTIFICATE-----`: any other label, a
+///   private key and `TRUSTED CERTIFICATE` among them, and a marker behind a byte-order mark or
+///   indentation;
+/// - markers that do not alternate, BEGIN first, or a last section with no END;
+/// - outside a section, a line of 60 or more base64 characters, at least one a letter or digit:
+///   the body of a section whose markers are damaged or lost;
+/// - a NUL byte, as in a UTF-16 file;
+/// - a section that does not decode, or whose certificate `rustls::RootCertStore::add` refuses,
+///   a certificate followed by other bytes among them.
+///
+/// Limits: a section with damaged markers whose body is wrapped below 60 columns, and a bundle cut
+/// before the end of its last BEGIN line, read as text, so their certificates are not loaded. A
+/// comment line that is only a 64-digit hash is refused. It does not check that a certificate is
+/// a CA; rustls takes any certificate as a trust anchor.
+pub fn roots_from_pem(pem: &[u8]) -> Result<Arc<rustls::RootCertStore>, CryptoError> {
+    root_bundle_structure(pem)?;
+    let mut roots = rustls::RootCertStore::empty();
+    for (index, cert) in CertificateDer::pem_slice_iter(pem).enumerate() {
+        cert.ok()
+            .and_then(|c| roots.add(c).ok())
+            .ok_or(CryptoError::Tls(TlsError::RootBundleEntry { index }))?;
+    }
+    if roots.is_empty() {
+        return Err(CryptoError::Tls(TlsError::RootBundleEmpty));
+    }
+    Ok(Arc::new(roots))
+}
+
+fn root_bundle_structure(pem: &[u8]) -> Result<(), CryptoError> {
+    let entry = |index| CryptoError::Tls(TlsError::RootBundleEntry { index });
+    let (mut completed, mut open) = (0, false);
+    for line in pem.split(|b| matches!(b, b'\n' | b'\r')) {
+        let line = line.trim_ascii_end();
+        if line.contains(&0) || (!open && orphaned_body(line)) {
+            return Err(entry(completed));
+        }
+        if !holds(line, b"-----BEGIN") && !holds(line, b"-----END") {
+            continue;
+        }
+        match (line, open) {
+            (b"-----BEGIN CERTIFICATE-----", false) => open = true,
+            (b"-----END CERTIFICATE-----", true) => {
+                open = false;
+                completed += 1;
+            }
+            _ => return Err(entry(completed)),
+        }
+    }
+    if open {
+        return Err(entry(completed));
+    }
+    Ok(())
+}
+
+fn holds(line: &[u8], marker: &[u8]) -> bool {
+    line.windows(marker.len()).any(|w| w == marker)
+}
+
+fn orphaned_body(line: &[u8]) -> bool {
+    let line = line.trim_ascii();
+    line.len() >= 60
+        && line.iter().all(|b| base64_symbol(*b))
+        && line.iter().any(u8::is_ascii_alphanumeric)
+}
+
+fn base64_symbol(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
 }
 
 /// Completes a server builder with an owned verifier matching the policy's rule, scheme set,
@@ -5599,5 +5753,521 @@ mod tests {
             actual: id,
         }));
         assert_eq!(both(&ruleless, &ruleless), (no_rule, no_rule));
+    }
+
+    fn pem_section(label: &str, der: &[u8]) -> String {
+        pem::encode_config(
+            &pem::Pem::new(label, der.to_vec()),
+            pem::EncodeConfig::new().set_line_ending(pem::LineEnding::LF),
+        )
+    }
+
+    #[test]
+    fn client_config_completes_a_handshake_under_every_profile() {
+        let mut completed = 0;
+        for &profile in crate::Profile::ALL {
+            for rule in [false, true] {
+                let mut options = crate::Options::default();
+                options.peer_certificates_match_profile = rule;
+                let Ok(r) = crate::resolve(profile, options) else {
+                    continue;
+                };
+                let case = format!("{profile} {options}");
+                let a = r.keys[0];
+                let issuers = crypto_profile::peer_certificate_rule(profile).issuer_keys;
+                let ca = if a == S::MlDsa87 && issuers.ml_dsa.is_empty() {
+                    r.keys[1]
+                } else {
+                    a
+                };
+                let side = || {
+                    crate::test_support::issue(ca, CertificateKey::generate(&r, a).unwrap())
+                        .unwrap()
+                };
+                let (server_pki, client_pki) = (side(), side());
+                let roots = if completed == 0 {
+                    roots_from_pem(pem_section("CERTIFICATE", &server_pki.ca).as_bytes()).unwrap()
+                } else {
+                    Arc::new(server_pki.roots.clone())
+                };
+                let checks_client =
+                    client_cert_verifier_builder(Arc::new(client_pki.roots.clone()), &r.tls)
+                        .unwrap()
+                        .build()
+                        .unwrap();
+                let server = if rule {
+                    strict_server_builder(&r.tls, checks_client).unwrap()
+                } else {
+                    server_builder(&r.tls)
+                        .unwrap()
+                        .with_client_cert_verifier(checks_client)
+                }
+                .with_cert_resolver(Arc::new(
+                    rustls::sign::SingleCertAndKey::from(
+                        r.certified_key(server_pki.chain.clone(), &server_pki.key)
+                            .unwrap(),
+                    ),
+                ));
+                for with_identity in [true, false] {
+                    let identity = with_identity.then(|| {
+                        r.certified_key(client_pki.chain.clone(), &client_pki.key)
+                            .unwrap()
+                    });
+                    let verifier = server_cert_verifier_builder(roots.clone(), &r.tls)
+                        .unwrap()
+                        .build()
+                        .unwrap();
+                    let cfg = client_config(&r.tls, verifier, identity).unwrap();
+                    assert_eq!(assert_key_shares(&cfg), Ok(()), "{case}");
+                    assert_eq!(
+                        assert_provider_matches(cfg.crypto_provider(), &r.tls),
+                        Ok(()),
+                        "{case}"
+                    );
+                    assert!(cfg.alpn_protocols.is_empty(), "{case}");
+                    let want = if with_identity {
+                        Ok(())
+                    } else {
+                        Err((true, rustls::Error::NoCertificatesPresented))
+                    };
+                    assert_eq!(
+                        crate::test_support::drive_typed(cfg, server.clone()),
+                        want,
+                        "{case} {with_identity}"
+                    );
+                }
+                completed += 1;
+            }
+        }
+        let lacking = match crate::MODULE.line {
+            crate::ModuleLine::AwsLcFips3 => 2,
+            _ => 0,
+        };
+        assert_eq!(completed, 2 * crate::Profile::ALL.len() - lacking);
+    }
+
+    #[test]
+    fn client_config_refuses_a_handle_from_another_policy() {
+        let roots = p384_roots();
+        let p = Policy {
+            peer_certificate_rule: Some(PeerCertificateRuleId::Cnsa1),
+            signature_schemes: vec![T::RsaPssSha384, T::EcdsaNistp384Sha384],
+            ..one13(K::Secp384r1)
+        };
+        let config = |completion: &Policy, built: &Policy| {
+            let handle = server_cert_verifier_builder(roots.clone(), built)
+                .unwrap()
+                .build()
+                .unwrap();
+            client_config(completion, handle, None).err()
+        };
+        let incompatible = |built: &Policy| {
+            Some(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
+                expected: identity(&p).unwrap(),
+                actual: identity(built).unwrap(),
+            }))
+        };
+        let ruleless = Policy {
+            peer_certificate_rule: None,
+            ..p.clone()
+        };
+        let narrow = Policy {
+            signature_schemes: vec![T::EcdsaNistp384Sha384],
+            ..p.clone()
+        };
+        let refusing = Policy {
+            refuse_256_bit_curves: true,
+            ..p.clone()
+        };
+        let kept = Policy {
+            keep_scheme_order: true,
+            ..p.clone()
+        };
+        assert_eq!(config(&p, &ruleless), incompatible(&ruleless));
+        assert_eq!(config(&p, &narrow), incompatible(&narrow));
+        assert_eq!(
+            config(&p, &refusing),
+            Some(CryptoError::Tls(TlsError::PeerVerifierCurves))
+        );
+        assert_eq!(
+            config(&p, &kept),
+            Some(CryptoError::Tls(TlsError::PeerVerifierSchemeOrder))
+        );
+        assert_eq!(config(&p, &p), None);
+        assert_eq!(config(&ruleless, &ruleless), None);
+    }
+
+    #[derive(Debug)]
+    struct NoPublicKey;
+
+    impl SigningKey for NoPublicKey {
+        fn choose_scheme(&self, _: &[rustls::SignatureScheme]) -> Option<Box<dyn Signer>> {
+            None
+        }
+
+        fn algorithm(&self) -> rustls::SignatureAlgorithm {
+            rustls::SignatureAlgorithm::ECDSA
+        }
+    }
+
+    fn loaded_key(p: &Policy, pki: &crate::test_support::Pki) -> Arc<dyn SigningKey> {
+        load_private_key(
+            p,
+            PrivateKeyDer::Pkcs8(pki.key.to_pkcs8_der().unwrap().to_vec().into()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn client_config_refuses_an_identity_that_does_not_match() {
+        let p = one13(K::Secp384r1);
+        let roots = p384_roots();
+        let pki = || crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384).unwrap();
+        let (mine, theirs) = (pki(), pki());
+        let config = |chain: Vec<CertificateDer<'static>>, key: Arc<dyn SigningKey>| {
+            let handle = server_cert_verifier_builder(roots.clone(), &p)
+                .unwrap()
+                .build()
+                .unwrap();
+            client_config(
+                &p,
+                handle,
+                Some(rustls::sign::CertifiedKey::new(chain, key)),
+            )
+            .err()
+        };
+        let mismatch = Some(CryptoError::Tls(TlsError::KeyMismatch));
+        assert_eq!(
+            config(mine.chain.clone(), loaded_key(&p, &theirs)),
+            mismatch
+        );
+        assert_eq!(config(vec![], loaded_key(&p, &mine)), mismatch);
+        assert_eq!(config(mine.chain.clone(), Arc::new(NoPublicKey)), mismatch);
+        assert_eq!(config(mine.chain.clone(), loaded_key(&p, &mine)), None);
+    }
+
+    #[test]
+    fn client_config_checks_the_verifier_then_the_policy_then_the_identity() {
+        let p = one13(K::Secp384r1);
+        let roots = p384_roots();
+        let unusable = Policy {
+            versions: vec![],
+            ..p.clone()
+        };
+        let narrow = Policy {
+            signature_schemes: vec![T::EcdsaNistp384Sha384],
+            ..p.clone()
+        };
+        let handle = |built: &Policy| {
+            server_cert_verifier_builder(roots.clone(), built)
+                .unwrap()
+                .build()
+                .unwrap()
+        };
+        let pki = || crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384).unwrap();
+        let (mine, theirs) = (pki(), pki());
+        let wrong = rustls::sign::CertifiedKey::new(mine.chain.clone(), loaded_key(&p, &theirs));
+        assert_eq!(
+            client_config(&unusable, handle(&narrow), Some(wrong.clone())).err(),
+            Some(CryptoError::Tls(TlsError::IncompatiblePeerVerifier {
+                expected: identity(&p).unwrap(),
+                actual: identity(&narrow).unwrap(),
+            }))
+        );
+        assert_eq!(
+            client_config(&unusable, handle(&p), Some(wrong)).err(),
+            Some(CryptoError::PolicyEmpty(Family::Version))
+        );
+    }
+
+    #[derive(Debug)]
+    struct Refuses;
+
+    impl PeerIdentity for Refuses {
+        fn check(&self, _: &PeerLeaf<'_>) -> Result<(), rustls::Error> {
+            Err(rustls::Error::General("not the expected peer".into()))
+        }
+    }
+
+    #[test]
+    fn client_config_keeps_the_handles_identity_check_and_crls() {
+        let p = one13(K::Secp384r1);
+        let path = |revoked| {
+            crate::test_support::identity_pki(
+                S::EcdsaP384Sha384,
+                vec![rcgen::SanType::DnsName("localhost".try_into().unwrap())],
+                vec![],
+                revoked,
+            )
+            .unwrap()
+        };
+        let handshake = |pki: &crate::test_support::IdentityPki, verifier| {
+            let server = server_builder(&p)
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(pki.chain.clone(), pki.key.clone_key())
+                .unwrap();
+            crate::test_support::drive_typed(client_config(&p, verifier, None).unwrap(), server)
+        };
+        let builder = |pki: &crate::test_support::IdentityPki| {
+            server_cert_verifier_builder(Arc::new(pki.roots.clone()), &p).unwrap()
+        };
+        let (good, revoked) = (path(false), path(true));
+        assert_eq!(handshake(&good, builder(&good).build().unwrap()), Ok(()));
+        assert_eq!(
+            handshake(
+                &good,
+                builder(&good)
+                    .with_peer_identity(Arc::new(Refuses))
+                    .build()
+                    .unwrap()
+            ),
+            Err((
+                false,
+                rustls::Error::General("not the expected peer".into())
+            ))
+        );
+        assert_eq!(
+            handshake(&revoked, builder(&revoked).build().unwrap()),
+            Ok(())
+        );
+        assert_eq!(
+            handshake(
+                &revoked,
+                builder(&revoked)
+                    .with_crls(revoked.crls.clone())
+                    .build()
+                    .unwrap()
+            ),
+            Err((
+                false,
+                rustls::Error::InvalidCertificate(rustls::CertificateError::Revoked)
+            ))
+        );
+    }
+
+    fn distinct_roots() -> [CertificateDer<'static>; 3] {
+        std::array::from_fn(|_| {
+            crate::test_support::identity_pki(S::EcdsaP384Sha384, vec![], vec![], false)
+                .unwrap()
+                .chain[1]
+                .clone()
+        })
+    }
+
+    fn loaded(pem: impl AsRef<[u8]>) -> Result<Vec<Vec<u8>>, CryptoError> {
+        roots_from_pem(pem.as_ref()).map(|r| subjects(&r))
+    }
+
+    fn subjects(roots: &rustls::RootCertStore) -> Vec<Vec<u8>> {
+        roots
+            .subjects()
+            .iter()
+            .map(|s| s.as_ref().to_vec())
+            .collect()
+    }
+
+    fn added(ders: &[CertificateDer<'static>]) -> Vec<Vec<u8>> {
+        let mut roots = rustls::RootCertStore::empty();
+        for der in ders {
+            roots.add(der.clone()).unwrap();
+        }
+        subjects(&roots)
+    }
+
+    const X509_TEXT: &str = "\
+Certificate:
+    Data:
+        Version: 3 (0x2)
+        Serial Number:
+            5c:0e:7d:2a:9b:41:6f:13:88:e2:04:c7:19:fa:3d:60:21:b8:44:0d
+        Signature Algorithm: ecdsa-with-SHA384
+        Issuer: CN=crypto-profile identity CA
+        Validity
+            Not Before: Jan  1 00:00:00 1975 GMT
+            Not After : Jan  1 00:00:00 4096 GMT
+        Subject: CN=crypto-profile identity CA
+        Subject Public Key Info:
+            Public Key Algorithm: id-ecPublicKey
+                Public-Key: (384 bit)
+                pub:
+                    04:1f:8b:3c:5d:72:a9:e4:06:bb:91:2e:c8:47:f0:
+                    6a:d3:15:9e:72:08:cc:41:b6:5f:e9:23:7a:90:14:
+                ASN1 OID: secp384r1
+                NIST CURVE: P-384
+        X509v3 extensions:
+            X509v3 Basic Constraints: critical
+                CA:TRUE
+    Signature Algorithm: ecdsa-with-SHA384
+    Signature Value:
+        30:65:02:30:4a:91:0e:7b:c3:58:2f:d6:11:a4:e9:70:3c:85:
+        b2:1d:f6:48:93:0a:ce:57:e2:19:6b:a0:34:d8:7f:c5:12:9b:
+";
+
+    #[test]
+    fn roots_from_pem_loads_every_certificate() {
+        let ders = distinct_roots();
+        let [a, b, c] = ders.each_ref().map(|d| pem_section("CERTIFICATE", d));
+        let (one, all) = (added(&ders[..1]), added(&ders));
+        assert_eq!(all.len(), 3);
+        assert_ne!(all[0], all[1]);
+        assert_eq!(loaded(&a), Ok(one.clone()));
+        assert_eq!(loaded(format!("{a}{b}{c}")), Ok(all.clone()));
+        let commented = format!(
+            "# --- Begin corporate roots ---\n---\n{a}\n{X509_TEXT}{b}\
+             # --- End of corporate roots ---\n{c}---\n"
+        );
+        assert_eq!(loaded(&commented), Ok(all.clone()));
+        assert_eq!(
+            loaded(format!("{a}{b}{c}").replace('\n', "\r\n")),
+            Ok(all.clone())
+        );
+        assert_eq!(
+            loaded(format!("{a}{b}{c}").replace('\n', "\r")),
+            Ok(all.clone())
+        );
+        let spaced = a.replace(
+            "-----BEGIN CERTIFICATE-----\n",
+            "-----BEGIN CERTIFICATE----- \n",
+        );
+        assert_ne!(spaced, a);
+        assert_eq!(loaded(&spaced), Ok(one.clone()));
+        assert_eq!(loaded(a.trim_end()), Ok(one.clone()));
+        let leaf = crate::test_support::identity_pki(S::EcdsaP384Sha384, vec![], vec![], false)
+            .unwrap()
+            .chain[0]
+            .clone();
+        assert_eq!(
+            loaded(pem_section("CERTIFICATE", &leaf)),
+            Ok(added(&[leaf]))
+        );
+        for text in [
+            "A".repeat(59),
+            "ab+-".repeat(15),
+            format!(" {} ", "A".repeat(59)),
+            "=".repeat(64),
+            "/".repeat(64),
+        ] {
+            assert_eq!(
+                loaded(format!("{a}{text}\n{b}")),
+                Ok(added(&ders[..2])),
+                "{text}"
+            );
+        }
+    }
+
+    fn certificate_padded(padded: bool) -> CertificateDer<'static> {
+        (0..100)
+            .map(|_| {
+                crate::test_support::pki(S::EcdsaP384Sha384, S::EcdsaP384Sha384)
+                    .unwrap()
+                    .ca
+            })
+            .find(|der| (der.len() % 3 != 0) == padded)
+            .unwrap()
+    }
+
+    #[test]
+    fn roots_from_pem_refuses_what_it_cannot_load() {
+        let ders = distinct_roots();
+        let [a, b, c] = ders.each_ref().map(|d| pem_section("CERTIFICATE", d));
+        let begin = "-----BEGIN CERTIFICATE-----\n";
+        let end = "-----END CERTIFICATE-----\n";
+        let count = |pem: &[u8]| roots_from_pem(pem).map(|r| r.len());
+        let text = |pem: &str| count(pem.as_bytes());
+        let empty = Err(CryptoError::Tls(TlsError::RootBundleEmpty));
+        let entry = |index| Err(CryptoError::Tls(TlsError::RootBundleEntry { index }));
+        for input in ["", "hello\n", "# roots\n# none yet\n"] {
+            assert_eq!(text(input), empty, "{input:?}");
+        }
+        for label in [
+            "PRIVATE KEY",
+            "RSA PRIVATE KEY",
+            "EC PRIVATE KEY",
+            "PUBLIC KEY",
+            "X509 CRL",
+            "CERTIFICATE REQUEST",
+        ] {
+            let other = pem_section(label, &ders[1]);
+            assert_eq!(text(&other), entry(0), "{label}");
+            assert_eq!(text(&format!("{a}{other}")), entry(1), "{label}");
+        }
+        let trusted = pem_section("TRUSTED CERTIFICATE", &ders[1]);
+        assert_eq!(text(&format!("{a}{trusted}{c}")), entry(1));
+        assert_eq!(text(&format!("\u{feff}{a}{b}")), entry(0));
+        let middle = |damaged: &str| text(&format!("{a}{damaged}{c}"));
+        assert_eq!(middle(&b.replace(begin, &format!(" {begin}"))), entry(1));
+        assert_eq!(text(&format!("{a}{}", b.replace(end, ""))), entry(1));
+        assert_eq!(text(&format!("{a}{}", &b[..200])), entry(1));
+        for padded in [true, false] {
+            let first = pem_section("CERTIFICATE", &certificate_padded(padded));
+            assert_eq!(
+                text(&format!("{}{b}", first.replace(end, ""))),
+                entry(0),
+                "{padded}"
+            );
+        }
+        for (damage, damaged) in [
+            ("BEGIN, four dashes", b.replace("-----BEGIN", "----BEGIN")),
+            ("BEGIN, a tab", b.replace("BEGIN CERT", "BEGIN\tCERT")),
+            ("BEGIN, lower case", b.replace("-----BEGIN", "-----begin")),
+            ("BEGIN, missing", b.replace(begin, "")),
+            ("END, four dashes", b.replace("-----END", "----END")),
+            (
+                "both, four dashes",
+                b.replace("-----BEGIN", "----BEGIN")
+                    .replace("-----END", "----END"),
+            ),
+            (
+                "both, en dashes",
+                b.replace("-----", "\u{2013}\u{2013}\u{2013}\u{2013}\u{2013}"),
+            ),
+            (
+                "both, em dashes",
+                b.replace("-----", "\u{2014}\u{2014}\u{2014}\u{2014}\u{2014}"),
+            ),
+            (
+                "both, a no-break space",
+                b.replace("-----B", "-----\u{a0}B")
+                    .replace("-----E", "-----\u{a0}E"),
+            ),
+            (
+                "both, misspelled",
+                b.replace("-----BEGIN", "-----BEGN")
+                    .replace("-----END", "-----EDN"),
+            ),
+            ("both, removed", b.replace(begin, "").replace(end, "")),
+            (
+                "END, another label",
+                b.replace("END CERTIFICATE", "END PUBLIC KEY"),
+            ),
+            ("empty body", format!("{begin}{end}")),
+            ("invalid base64", format!("{begin}!!!!\n{end}")),
+            ("not a certificate", format!("{begin}AAAA\n{end}")),
+            (
+                "one more byte",
+                pem_section("CERTIFICATE", &[ders[1].as_ref(), &[0]].concat()),
+            ),
+            ("a stray END", end.to_string()),
+            ("a 60-column line", format!("{}\n", "A".repeat(60))),
+            (
+                "an indented 60-column line",
+                format!("  {}\t\n", "ab+/".repeat(15)),
+            ),
+            ("a NUL", "# x\0y\n".to_string()),
+        ] {
+            assert_ne!(damaged, b, "{damage}");
+            assert_eq!(middle(&damaged), entry(1), "{damage}");
+        }
+        let utf16: Vec<u8> = b
+            .replace('\n', "\r\n")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(count(&[a.as_bytes(), &utf16].concat()), entry(1));
+        assert_eq!(text(&format!("{}{b}", &a[60..])), entry(0));
+        assert_eq!(text(&format!("{a}{begin}{c}")), entry(1));
+        let hash = "0123456789abcdef".repeat(4);
+        assert_eq!(text(&format!("# sha256:\n{hash}\n{a}")), entry(0));
     }
 }

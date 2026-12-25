@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `tls::Policy::keep_scheme_order`, on both backends (#74). A policy that sets it carries `signature_schemes` in the order listed, in its provider and in both verifiers built from it, so a client's `signature_algorithms` and a server's CertificateRequest list them in that order; with it off, they stay in `TlsSignatureScheme::preference` order. Only the order changes. It defaults to `false`, and `resolve` never sets it. Each listed order that is not preference order leaks one verifier table and one key provider for the life of the process (`docs/usage.md` §6, §11).
 - `TlsError::PeerVerifierSchemeOrder`: `tls::strict_client_builder` and `tls::strict_server_builder` refuse a verifier handle that carries the signature schemes in another order than the policy, after the `PeerVerifierCurves` check.
+- `tls::client_config` and `tls::roots_from_pem`, on both backends (#75, decision 0024). `client_config(&policy, handle, identity)` returns a finished client configuration: it takes the crate's `ServerVerifierHandle` only, for a policy with or without a peer-certificate rule, refuses a handle built from another policy as `tls::strict_client_builder` does, refuses an `identity` whose chain does not carry its key with `TlsError::KeyMismatch`, and sets `kx_selector` to `tls::KEY_SHARES`. `roots_from_pem` loads a PEM bundle of trust anchors, ignoring comments, and refuses any section that is not a certificate rather than skipping it (`docs/usage.md` §6).
+- `TlsError::RootBundleEmpty` and `TlsError::RootBundleEntry { index }`, for `roots_from_pem`.
 
 ### Changed
 
