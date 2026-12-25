@@ -548,6 +548,76 @@ macro_rules! __conformance_profile_tests {
         }
 
         #[test]
+        fn setting_a_policys_versions_narrows_it_and_never_widens_it() {
+            let refused = |t: &Policy| {
+                let e = tls::crypto_provider(t).err();
+                assert_eq!(server_builder(t).err(), e);
+                assert_eq!(client_builder(t).err(), e);
+                e
+            };
+            for &p in Profile::ALL {
+                let Some(r) = admitted(p, Options::default()) else {
+                    continue;
+                };
+                for &v in V::ALL {
+                    let mut only = r.tls.clone();
+                    only.versions = vec![v];
+                    if r.tls.versions.contains(&v) {
+                        let want: Vec<u16> = r
+                            .tls
+                            .cipher_suites
+                            .iter()
+                            .filter(|c| c.version() == v)
+                            .map(|c| c.iana())
+                            .collect();
+                        let got: Vec<u16> = tls::crypto_provider(&only)
+                            .unwrap()
+                            .cipher_suites
+                            .iter()
+                            .map(|c| u16::from(c.suite()))
+                            .collect();
+                        assert_eq!(got, want, "{p} {v:?}");
+                        assert_eq!(refused(&only), None, "{p} {v:?}");
+                    } else {
+                        assert_eq!(
+                            refused(&only),
+                            Some(CryptoError::PolicyEmpty(Family::CipherSuite)),
+                            "{p} {v:?}"
+                        );
+                        let mut wider = r.tls.clone();
+                        wider.versions.push(v);
+                        assert_eq!(
+                            refused(&wider),
+                            Some(CryptoError::PolicyVersionUnusable {
+                                version: v,
+                                family: Family::CipherSuite
+                            }),
+                            "{p} {v:?}"
+                        );
+                    }
+                }
+                let mut none = r.tls.clone();
+                none.versions.clear();
+                assert_eq!(
+                    refused(&none),
+                    Some(CryptoError::PolicyEmpty(Family::Version)),
+                    "{p}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_server_narrowed_to_tls13_refuses_a_tls12_client() {
+            if let Some(mut f) = admitted(Profile::Fips1403, Options::default()) {
+                assert_eq!(served(&tls12(), &f, |n| n.version.iana()), Ok(0x0303));
+                f.tls.versions = vec![V::Tls13];
+                assert_eq!(served(&tls12(), &f, |n| n.version.iana()), err(NO_TLS12));
+                let client = tls13(&[K::Secp384r1]);
+                assert_eq!(served(&client, &f, |n| n.version.iana()), Ok(0x0304));
+            }
+        }
+
+        #[test]
         fn every_resolved_profile_builds_a_provider() {
             for &p in Profile::ALL {
                 for (pq, peer) in [(false, false), (true, false), (false, true), (true, true)] {
