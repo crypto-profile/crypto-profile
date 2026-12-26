@@ -101,6 +101,15 @@ pub enum TlsError {
     },
     /// The completion policy and verifier differ on refusing 256-bit elliptic curves.
     PeerVerifierCurves,
+    /// The completion policy and verifier carry the handshake signature schemes in different orders.
+    PeerVerifierSchemeOrder,
+    /// A root bundle holds no PEM section.
+    RootBundleEmpty,
+    /// A root bundle's section is not a certificate usable as a trust anchor.
+    RootBundleEntry {
+        /// The section, counted from 0.
+        index: usize,
+    },
     /// A peer certificate failed its profile's certificate rule.
     PeerCertificate {
         /// The governing profile.
@@ -130,6 +139,14 @@ impl fmt::Display for TlsError {
             Self::PeerVerifierCurves => {
                 f.write_str("the peer verifier and the policy differ on refusing 256-bit curves")
             }
+            Self::PeerVerifierSchemeOrder => f.write_str(
+                "the peer verifier and the policy carry the signature schemes in different orders",
+            ),
+            Self::RootBundleEmpty => f.write_str("the root bundle holds no PEM section"),
+            Self::RootBundleEntry { index } => write!(
+                f,
+                "root bundle section {index} is not a certificate usable as a trust anchor"
+            ),
             Self::StrictBuilderRequired { entry_point } => {
                 write!(f, "the peer certificate rule requires tls::{entry_point}")
             }
@@ -146,6 +163,9 @@ impl std::error::Error for TlsError {
             Self::PeerCertificate { violation, .. } => Some(violation),
             Self::IncompatiblePeerVerifier { .. }
             | Self::PeerVerifierCurves
+            | Self::PeerVerifierSchemeOrder
+            | Self::RootBundleEmpty
+            | Self::RootBundleEntry { .. }
             | Self::StrictBuilderRequired { .. }
             | Self::ProtocolVersions
             | Self::PrivateKey
@@ -681,6 +701,29 @@ mod tests {
             CryptoError::Tls(TlsError::PrivateKey).to_string(),
             "the TLS configuration was refused: PrivateKey"
         );
+    }
+
+    #[test]
+    fn the_scheme_order_refusal_text_is_pinned() {
+        let e = TlsError::PeerVerifierSchemeOrder;
+        assert_eq!(
+            e.to_string(),
+            "the peer verifier and the policy carry the signature schemes in different orders"
+        );
+        assert!(std::error::Error::source(&e).is_none());
+    }
+
+    #[test]
+    fn the_root_bundle_refusal_texts_are_pinned() {
+        let empty = TlsError::RootBundleEmpty;
+        let entry = TlsError::RootBundleEntry { index: 1 };
+        assert_eq!(empty.to_string(), "the root bundle holds no PEM section");
+        assert_eq!(
+            entry.to_string(),
+            "root bundle section 1 is not a certificate usable as a trust anchor"
+        );
+        assert!(std::error::Error::source(&empty).is_none());
+        assert!(std::error::Error::source(&entry).is_none());
     }
 
     #[test]

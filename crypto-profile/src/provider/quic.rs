@@ -749,6 +749,7 @@ mod tests {
         Policy {
             peer_certificate_rule: None,
             refuse_256_bit_curves: false,
+            keep_scheme_order: false,
             versions: versions.to_vec(),
             cipher_suites: suites.to_vec(),
             kx_groups: vec![K::Secp384r1MlKem1024, K::Secp384r1],

@@ -173,7 +173,7 @@ The linkage test looks for the shared library `test_support::FIPS_LIBRARY` names
 [`docs/usage.md`](docs/usage.md) section 11 lists them:
 
 - a `PrivateKeyDer` handed to rustls is rustls's to hold;
-- each distinct set of `signature_schemes`, for each peer-certificate rule and each setting of `refuse_256_bit_curves`, leaks one static verifier table and one key provider.
+- each distinct set of `signature_schemes`, for each peer-certificate rule and each setting of `refuse_256_bit_curves`, leaks one static verifier table and one key provider, and so does each distinct order a policy keeps with `keep_scheme_order` when it is not preference order.
 
 Section 9 lists what a policy or profile does not restrict. A change that widens any of these needs its own decision record.
 
