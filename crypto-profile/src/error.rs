@@ -205,7 +205,7 @@ pub enum CryptoError {
     /// This backend does not expose the module's on-demand self-test.
     SelfTestUnavailable,
     /// `assert_module_approves` or `assert_admitted_approved` for a profile that requires a KCMVP
-    /// validation (`requires_kcmvp_validation`), which the running module does not have.
+    /// validation (`requires_kcmvp_validation`): none is known for the running module.
     NoKcmvpValidation,
     /// Key generation failed.
     KeyGeneration(Algorithm),
@@ -454,7 +454,7 @@ impl fmt::Display for CryptoError {
                 f.write_str("this backend does not expose the module's on-demand self-test")
             }
             CryptoError::NoKcmvpValidation => {
-                f.write_str("the running module has no KCMVP validation")
+                f.write_str("no KCMVP validation is known for the running module")
             }
             CryptoError::KeyGeneration(a) => write!(f, "key generation for {a:?} failed"),
             CryptoError::Verify => f.write_str("the signature does not verify"),
@@ -645,7 +645,7 @@ mod tests {
         );
         assert_eq!(
             CryptoError::NoKcmvpValidation.to_string(),
-            "the running module has no KCMVP validation"
+            "no KCMVP validation is known for the running module"
         );
         assert_eq!(
             CryptoError::Unavailable(Algorithm::Signature(SignatureAlgorithm::MlDsa87)).to_string(),

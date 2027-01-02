@@ -1031,8 +1031,8 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
 /// - AEADs: AES-256-GCM, AES-128-GCM: Part 2 p. 3.
 /// - Hashes: SHA-512, 384, 256, SHA3-512, 384, 256: Part 2 p. 3.
 /// - Signatures: ECDSA P-256 with SHA-256: Part 2 p. 5.
-/// - No KEMs and no KEM direct exit: ML-KEM is not listed on its own; in SecP256r1MLKEM768 it is
-///   only the non-security component.
+/// - No KEMs and no KEM direct exit: ML-KEM is not listed. In SecP256r1MLKEM768 it is the
+///   non-security component, which C.5 allows without naming an algorithm.
 /// - Key transport: RSA-OAEP at 3072, then 2048 bits, with SHA-256: Part 2 p. 4.
 /// - Excluded on purpose: P-384, P-521, X25519, Ed25519, ChaCha20-Poly1305, ML-KEM alone, ML-DSA,
 ///   X25519MLKEM768 and SecP384r1MLKEM1024 (classical half not listed), TLS 1.2, RSA PKCS#1 v1.5
@@ -1383,9 +1383,9 @@ pub const fn kdf_info_may_be_empty(profile: Profile) -> bool {
     }
 }
 
-/// Whether `profile` requires a KCMVP validation of the module: `kcmvp` only. No module this
-/// crate links has one, so `assert_module_approves` and `assert_admitted_approved` refuse such a
-/// profile with `CryptoError::NoKcmvpValidation`.
+/// Whether `profile` requires a KCMVP validation of the module: `kcmvp` only. The crate
+/// knows of none for any module it links, so `assert_module_approves` and
+/// `assert_admitted_approved` refuse such a profile with `CryptoError::NoKcmvpValidation`.
 pub const fn requires_kcmvp_validation(profile: Profile) -> bool {
     match profile {
         Profile::Unrestricted

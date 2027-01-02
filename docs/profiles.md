@@ -1,6 +1,6 @@
 # Profiles
 
-A profile is an algorithm set, not a validation claim. It names the protocol versions, cipher suites, key-exchange groups, handshake signature schemes and key algorithms a text admits, and, outside TLS, its message authentication codes (section 10), key-derivation functions (section 11), key-agreement curves (section 12), AEADs (section 13), hash functions (section 14), signatures (section 15), key encapsulation (section 16) and key transport (section 17). Whether the running module is validated for that set is a separate call, `assert_module_approves` for what `resolve` returns and `assert_admitted_approved` for the families outside TLS a caller names, each of which fails closed; on the 4.x module it fails today, because a cell is `Approved` only where a published security policy lists it, and under `kcmvp` it always fails, because no module the crate links has a KCMVP validation (section 6).
+A profile is an algorithm set, not a validation claim. It names the protocol versions, cipher suites, key-exchange groups, handshake signature schemes and key algorithms a text admits, and, outside TLS, its message authentication codes (section 10), key-derivation functions (section 11), key-agreement curves (section 12), AEADs (section 13), hash functions (section 14), signatures (section 15), key encapsulation (section 16) and key transport (section 17). Whether the running module is validated for that set is a separate call, `assert_module_approves` for what `resolve` returns and `assert_admitted_approved` for the families outside TLS a caller names, each of which fails closed; on the 4.x module it fails today, because a cell is `Approved` only where a published security policy lists it, and under `kcmvp` it always fails, because the crate knows of no KCMVP validation for any module it links (section 6).
 
 The profiles are 0.x API: their names and contents may change before 1.0. The contents below match the constants in `crypto-profile/src/profile.rs`, whose doc comments carry each entry's citation.
 
@@ -36,7 +36,7 @@ fn server(
 
 ### Report-only use
 
-A deployment with no validation obligation can log the `NotApproved` refusal and go on, while still returning every other refusal. Use this only there: the profile's algorithm set still governs every connection, but nothing then says the module is approved for it.
+A deployment with no validation obligation can log the `NotApproved` refusal, or `NoKcmvpValidation` under `kcmvp`, and go on, while still returning every other refusal. Use this only there: the profile's algorithm set still governs every connection, but nothing then says the module is approved for it.
 
 ```rust
 use crypto_profile_awslc4::{CryptoError, Resolved, assert_module_approves};
@@ -44,7 +44,7 @@ use crypto_profile_awslc4::{CryptoError, Resolved, assert_module_approves};
 fn report_approval(r: &Resolved) -> Result<(), CryptoError> {
     match assert_module_approves(r) {
         Ok(()) => Ok(()),
-        Err(e @ CryptoError::NotApproved { .. }) => {
+        Err(e @ (CryptoError::NotApproved { .. } | CryptoError::NoKcmvpValidation)) => {
             eprintln!("{} ({}): {e}", r.profile, r.options);
             Ok(())
         }
@@ -52,8 +52,6 @@ fn report_approval(r: &Resolved) -> Result<(), CryptoError> {
     }
 }
 ```
-
-Under `kcmvp` this example returns the `CryptoError::NoKcmvpValidation` refusal as an error. A `kcmvp` deployment with no validation obligation that wants the same report logs that variant the way it logs `NotApproved`; nothing then says any module is KCMVP-validated (section 6).
 
 ### Notes
 
@@ -311,7 +309,7 @@ Exclusions and their reasons:
 43. **TLS under `kcmvp` is the crate's reading.** Neither GVI part has a TLS rule. TLS 1.3 is admitted because its HKDF-Extract takes the (EC)DHE shared secret as the HMAC message, as the GVI's key derivation does (Part 1 D.2, p. 85), and SecP256r1MLKEM768 puts the ECDH secret first, as Part 1 C.5's example does. TLS 1.2 is left out because its PRF uses the premaster secret as the HMAC key. This is not a KCMVP ruling.
 44. **No security is claimed for ML-KEM-768 under `kcmvp`.** Part 1 C.5 (pp. 79-81) treats the post-quantum half of a hybrid as a non-security component. It names no algorithm; that it covers ML-KEM-768 is the crate's reading. In SecP256r1MLKEM768 the claim rests on ECDH P-256.
 45. **`kcmvp` and the GVI's GCM IV rules.** Part 1 C.1 (pp. 74-75) sets how a GCM IV is built and restored, and a limit of 2^32 calls per key (2^s − 1 for a deterministic 96-bit IV with an s-bit counter field). These are the facts of the crate's construction; they claim no conformance with C.1:
-    - *Outside TLS,* the module draws a 96-bit nonce inside every seal, and the crate refuses seal 2^32 + 1 with `CryptoError::AeadLimit`. The count belongs to one `aead::Key` object, not to the key's value: two objects made from the same bytes each get 2^32 (item 18). Opens are not counted. Nothing is stored, so there is no IV to restore. The random bits come from the module's DRBG, which has no KCMVP validation.
+    - *Outside TLS,* the module draws a 96-bit nonce inside every seal, and the crate refuses seal 2^32 + 1 with `CryptoError::AeadLimit`. The count belongs to one `aead::Key` object, not to the key's value: two objects made from the same bytes each get 2^32 (item 18). Opens are not counted. Nothing is stored, so there is no IV to restore. The random bits come from the module's DRBG, for which the crate knows of no KCMVP validation.
     - *TLS 1.3 records:* the nonce is the connection's IV XOR the 64-bit record sequence number (RFC 8446 §5.3), not a fixed field followed by a counter. The module's TLS 1.3 unit refuses a counter that does not increase, and rustls re-keys before 2^24 records ([decision 0020](decisions/0020-4x-security-policies-and-handling.md) §7). Keys live per connection, in memory.
     - *QUIC:* the caller builds the packet nonce, and the packet is sealed outside the module's TLS 1.3 IV unit (item 29), so the module's counter check does not apply. The crate reports a confidentiality limit of 2^23 packets and an integrity limit of 2^52 to the QUIC stack, which is expected to enforce them (RFC 9001 §6.6).
     - *Tags* are 128 bits.
@@ -353,7 +351,7 @@ Every supported module has a published security policy: #5314 and #5298 on 3.x, 
 
 The hash cells are not walked by `assert_module_approves`, which covers what `resolve` returns; the HMAC, KDF, key-agreement, AEAD and hash cells are walked by `assert_admitted_approved` instead, for the families the caller names (sections 10 to 17), and so are the signature cells of the algorithms a profile admits outside TLS, while `assert_module_approves` walks those of its TLS keys; when `Family::Kdf` is named it first refuses `unrestricted`, which admits an empty KDF `info` the module does not approve. `unrestricted` promises no approval; it also admits entries no module approves (X25519, ChaCha20-Poly1305), so `assert_module_approves` could never pass it either. Every profile names a TLS version, and no version is `Approved` on any module: TLS 1.3 is `Unverified` and TLS 1.2 is `NotApproved` ([decision 0019](decisions/0019-protocol-version-needs-its-kdf-cvl.md)). So `assert_module_approves` refuses every profile on both lines. It passes a profile other than `kcmvp` only on a module whose evidence includes the TLS 1.2 RFC 7627 or TLS 1.3 KDF CVL.
 
-**`kcmvp` is refused whatever the module reports** ([decision 0025](decisions/0025-kcmvp-profile.md)). The capability cells record CMVP evidence, which says nothing about KCMVP, and no module the crate links has a KCMVP validation (section 4, item 42). So `assert_module_approves` and `assert_admitted_approved` refuse `kcmvp` with `CryptoError::NoKcmvpValidation` ("the running module has no KCMVP validation") as their first check: before the FIPS-mode check, `PolicyEmpty`, `FamilyNotAdmitted`, `KdfInfoMayBeEmpty` and every cell, with or without the post-quantum option, and for every family list, the empty one included. It is a fixed property of the build, so the answer is the same in FIPS mode and out of it, as `fips::self_test`'s `SelfTestUnavailable` is ([`usage.md`](usage.md) section 8). `requires_kcmvp_validation(profile)` is true for `kcmvp` only. `fips::approval`, `fips::certificate`, `fips::assert_fips_client_config` and `fips::assert_fips_server_config` take no profile, and a `tls::Policy` carries none, so they and rustls's `fips()` report CMVP facts only: a client or server configuration built from `kcmvp` passes `assert_fips_client_config` or `assert_fips_server_config` in FIPS mode (section 1), and that says nothing about KCMVP.
+**`kcmvp` is refused whatever the module reports** ([decision 0025](decisions/0025-kcmvp-profile.md)). The capability cells record CMVP evidence, which says nothing about KCMVP, and the crate knows of no KCMVP validation for any module it links (section 4, item 42). So `assert_module_approves` and `assert_admitted_approved` refuse `kcmvp` with `CryptoError::NoKcmvpValidation` ("no KCMVP validation is known for the running module") as their first check: before the FIPS-mode check, `PolicyEmpty`, `FamilyNotAdmitted`, `KdfInfoMayBeEmpty` and every cell, with or without the post-quantum option, and for every family list, the empty one included. It is a fixed property of the build, so the answer is the same in FIPS mode and out of it, as `fips::self_test`'s `SelfTestUnavailable` is ([`usage.md`](usage.md) section 8). `requires_kcmvp_validation(profile)` is true for `kcmvp` only. `fips::approval`, `fips::certificate`, `fips::assert_fips_client_config` and `fips::assert_fips_server_config` take no profile, and a `tls::Policy` carries none, so they and rustls's `fips()` report CMVP facts only: a client or server configuration built from `kcmvp` passes `assert_fips_client_config` or `assert_fips_server_config` in FIPS mode (section 1), and that says nothing about KCMVP.
 
 ## 7. After 2030
 
