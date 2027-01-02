@@ -137,13 +137,17 @@ fn approves_given(
     r: &Resolved,
     cell: impl Fn(Algorithm) -> Approval,
 ) -> Result<(), CryptoError> {
+    if crypto_profile::requires_kcmvp_validation(r.profile) {
+        return Err(CryptoError::NoKcmvpValidation);
+    }
     if !fips_mode {
         return Err(CryptoError::NotFips);
     }
     approves_under(r, cell)
 }
 
-/// Refuses with `CryptoError::NotFips` unless the module is in FIPS mode, with
+/// Always refuses `kcmvp` with `CryptoError::NoKcmvpValidation`, before anything below. Otherwise
+/// refuses with `CryptoError::NotFips` unless the module is in FIPS mode, with
 /// `CryptoError::PolicyEmpty` naming the first family `r` leaves empty, and otherwise unless every
 /// algorithm `r` names, each protocol version included, is `Approved` for the running module.
 /// Fails on the first cell that is not `Approved`. It refuses every profile today, on both lines:
@@ -395,6 +399,9 @@ fn admitted_approved_given(
     families: &[Family],
     cell: impl Fn(Algorithm) -> Approval,
 ) -> Result<(), CryptoError> {
+    if crypto_profile::requires_kcmvp_validation(a.profile) {
+        return Err(CryptoError::NoKcmvpValidation);
+    }
     if !fips_mode {
         return Err(CryptoError::NotFips);
     }
@@ -424,18 +431,20 @@ fn admitted_approved_given(
     Ok(())
 }
 
-/// Checks the families the caller uses from `a`. Refuses with `CryptoError::NotFips` unless the
-/// module is in FIPS mode; then with `CryptoError::FamilyNotAdmitted` for the first family in
-/// `families` that is not walked here (every TLS family, which `assert_module_approves` checks
-/// instead, and any family this backend does not walk); then, when `families` names
-/// `Family::Kdf`, with `CryptoError::KdfInfoMayBeEmpty` if `a`'s profile admits KDFs and an empty
-/// `info`, which the module does not approve (`unrestricted`); then unless every algorithm `a`
-/// admits in each named family is `Approved` for the running module. The walk, which is also the
-/// set of families it accepts, is `Family::Mac`, `Family::Kdf`, `Family::KeyAgreement`,
-/// `Family::Aead`, `Family::Hash`, `Family::Signature`, `Family::Kem`, `Family::KemDerive`,
-/// `Family::KemDirect`, then `Family::KeyTransport`; it fails on the first algorithm that is not
-/// `Approved`. Asserting nothing approves nothing: an empty `families`, or a named family `a`
-/// admits nothing in, is not a refusal. Independent of `assert_module_approves`.
+/// Checks the families the caller uses from `a`. Always refuses `kcmvp` with
+/// `CryptoError::NoKcmvpValidation`, whatever `families` names and before anything below.
+/// Otherwise refuses with `CryptoError::NotFips` unless the module is in FIPS mode; then with
+/// `CryptoError::FamilyNotAdmitted` for the first family in `families` that is not walked here
+/// (every TLS family, which `assert_module_approves` checks instead, and any family this backend
+/// does not walk); then, when `families` names `Family::Kdf`, with `CryptoError::KdfInfoMayBeEmpty`
+/// if `a`'s profile admits KDFs and an empty `info`, which the module does not approve
+/// (`unrestricted`); then unless every algorithm `a` admits in each named family is `Approved` for
+/// the running module. The walk, which is also the set of families it accepts, is `Family::Mac`,
+/// `Family::Kdf`, `Family::KeyAgreement`, `Family::Aead`, `Family::Hash`, `Family::Signature`,
+/// `Family::Kem`, `Family::KemDerive`, `Family::KemDirect`, then `Family::KeyTransport`; it fails
+/// on the first algorithm that is not `Approved`. Asserting nothing approves nothing: except under
+/// `kcmvp`, an empty `families`, or a named family `a` admits nothing in, is not a refusal.
+/// Independent of `assert_module_approves`.
 pub fn assert_admitted_approved(a: &Admitted, families: &[Family]) -> Result<(), CryptoError> {
     admitted_approved_given(aws_lc_rs::try_fips_mode().is_ok(), a, families, |x| {
         crypto_profile::capability(crate::MODULE, x).approval
@@ -717,9 +726,14 @@ mod tests {
                 r.profile,
                 r.options
             );
+            let want = if r.profile == Profile::Kcmvp {
+                Err(CryptoError::NoKcmvpValidation)
+            } else {
+                tls13
+            };
             assert_eq!(
                 assert_module_approves(&r),
-                tls13,
+                want,
                 "{} {}",
                 r.profile,
                 r.options
@@ -850,22 +864,52 @@ mod tests {
     #[test]
     fn outside_fips_mode_the_refusal_is_not_fips_before_anything_else() {
         for r in every_resolved().into_iter().chain([empty()]) {
+            let want = if r.profile == Profile::Kcmvp {
+                Err(CryptoError::NoKcmvpValidation)
+            } else {
+                Err(CryptoError::NotFips)
+            };
             assert_eq!(
                 approves_given(false, &r, synthetic),
-                Err(CryptoError::NotFips),
+                want,
                 "{} {}",
                 r.profile,
                 r.options
             );
         }
         for r in every_resolved() {
+            let want = if r.profile == Profile::Kcmvp {
+                Err(CryptoError::NoKcmvpValidation)
+            } else {
+                Ok(())
+            };
             assert_eq!(
                 approves_given(true, &r, synthetic),
-                Ok(()),
+                want,
                 "{} {}",
                 r.profile,
                 r.options
             );
+        }
+    }
+
+    #[test]
+    fn kcmvp_is_refused_whatever_the_module_says() {
+        let refused: Result<(), CryptoError> = Err(CryptoError::NoKcmvpValidation);
+        for o in [Options::default(), pq()] {
+            let r = resolve(Profile::Kcmvp, o).unwrap();
+            let no_keys = Resolved {
+                keys: vec![],
+                ..r.clone()
+            };
+            let got = [
+                approves_given(true, &r, synthetic),
+                approves_given(false, &r, synthetic),
+                approves_given(true, &no_keys, synthetic),
+                approves_given(false, &no_keys, synthetic),
+                assert_module_approves(&r),
+            ];
+            assert_eq!(got, [refused; 5], "{o}");
         }
     }
 
@@ -926,9 +970,14 @@ mod tests {
             assert_eq!(approves_given(true, &r, only_the_key), want, "{a}");
         }
         for r in every_resolved() {
+            let want = if r.profile == Profile::Kcmvp {
+                Err(CryptoError::NoKcmvpValidation)
+            } else {
+                approves_under(&r, crate::fips::approval)
+            };
             assert_eq!(
                 assert_module_approves(&r),
-                approves_under(&r, crate::fips::approval),
+                want,
                 "{} {}",
                 r.profile,
                 r.options
@@ -1277,6 +1326,7 @@ mod admitted_tests {
             let a = admit(p, Options::default());
             let want = match p {
                 Profile::Unrestricted => refused(AeadAlgorithm::Chacha20Poly1305),
+                Profile::Kcmvp => Err(CryptoError::NoKcmvpValidation),
                 _ => Ok(()),
             };
             assert_eq!(assert_admitted_approved(&a, &[Family::Aead]), want, "{p}");
@@ -1422,9 +1472,14 @@ mod admitted_tests {
         for &p in Profile::ALL {
             for o in [Options::default(), on()] {
                 let a = admit(p, o);
+                let want = if p == Profile::Kcmvp {
+                    Err(CryptoError::NoKcmvpValidation)
+                } else {
+                    Ok(())
+                };
                 assert_eq!(
                     assert_admitted_approved(&a, &[Family::Hash]),
-                    Ok(()),
+                    want,
                     "{p} {o}"
                 );
             }
@@ -1601,6 +1656,7 @@ mod admitted_tests {
             for o in [Options::default(), on()] {
                 let a = admit(p, o);
                 let want = match a.signatures.iter().find(|s| !cell(**s).is_approved()) {
+                    _ if p == Profile::Kcmvp => Err(CryptoError::NoKcmvpValidation),
                     Some(&s) => Err(CryptoError::NotApproved {
                         algorithm: Algorithm::Signature(s),
                         approval: cell(s),
@@ -1881,6 +1937,7 @@ mod admitted_tests {
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
             let want = match a.key_transports().first() {
+                _ if p == Profile::Kcmvp => Err(CryptoError::NoKcmvpValidation),
                 None => Ok(()),
                 Some(k) => {
                     let algorithm = Algorithm::KeyTransport(*k);
@@ -1938,9 +1995,55 @@ mod admitted_tests {
     }
 
     #[test]
+    fn admitted_kcmvp_is_refused_for_every_family_list() {
+        type Set = fn(&mut Options);
+        let single: [Set; 5] = [
+            |_| {},
+            |o| o.pq_key_exchange_required = true,
+            |o| o.peer_certificates_match_profile = true,
+            |o| o.cnsa1_unclassified_nss = true,
+            |o| o.refuse_256_bit_curves = true,
+        ];
+        let mut lists: Vec<&[Family]> = vec![&[], &NON_TLS, &[Family::Version]];
+        lists.extend(WALKED.iter().map(std::slice::from_ref));
+        assert_eq!(lists.len(), 13);
+        let refused: Result<(), CryptoError> = Err(CryptoError::NoKcmvpValidation);
+        for set in single {
+            let mut o = Options::default();
+            set(&mut o);
+            let a = admit(Profile::Kcmvp, o);
+            let mut got = vec![assert_admitted_approved(&a, &[Family::Aead])];
+            for fips_mode in [true, false] {
+                got.extend(
+                    lists
+                        .iter()
+                        .map(|f| admitted_approved_given(fips_mode, &a, f, approved)),
+                );
+            }
+            assert_eq!(got, vec![refused; 27], "{o}");
+        }
+    }
+
+    #[test]
     fn asserting_nothing_approves_nothing() {
         for &p in Profile::ALL {
             let a = admit(p, Options::default());
+            if p == Profile::Kcmvp {
+                let refused = Err(CryptoError::NoKcmvpValidation);
+                assert_eq!(
+                    admitted_approved_given(true, &a, &[], |_| Approval::Unverified),
+                    refused
+                );
+                assert_eq!(assert_admitted_approved(&a, &[]), refused);
+                assert_eq!(
+                    admitted_approved_given(true, &a, &[Family::KeyAgreement], |_| {
+                        Approval::Unverified
+                    }),
+                    refused
+                );
+                assert_eq!(admitted_approved_given(false, &a, &[], approved), refused);
+                continue;
+            }
             assert_eq!(
                 admitted_approved_given(true, &a, &[], |_| Approval::Unverified),
                 Ok(()),
@@ -2053,7 +2156,9 @@ mod admitted_tests {
                 ),
             ] {
                 let key_agreement = families == [Family::KeyAgreement];
-                let want = if p == Profile::Unrestricted && families.contains(&Family::Kdf) {
+                let want = if p == Profile::Kcmvp {
+                    Err(CryptoError::NoKcmvpValidation)
+                } else if p == Profile::Unrestricted && families.contains(&Family::Kdf) {
                     Err(CryptoError::KdfInfoMayBeEmpty { profile: p })
                 } else if !key_agreement || first.is_none() {
                     Ok(())
@@ -2070,9 +2175,14 @@ mod admitted_tests {
                     "{p} {families:?}"
                 );
             }
+            let want = if p == Profile::Kcmvp {
+                Err(CryptoError::NoKcmvpValidation)
+            } else {
+                Err(CryptoError::FamilyNotAdmitted(Family::Version))
+            };
             assert_eq!(
                 assert_admitted_approved(&a, &[Family::Version]),
-                Err(CryptoError::FamilyNotAdmitted(Family::Version)),
+                want,
                 "{p}"
             );
         }

@@ -1383,6 +1383,22 @@ pub const fn kdf_info_may_be_empty(profile: Profile) -> bool {
     }
 }
 
+/// Whether `profile` requires a KCMVP validation of the module: `kcmvp` only. No module this
+/// crate links has one, so `assert_module_approves` and `assert_admitted_approved` refuse such a
+/// profile with `CryptoError::NoKcmvpValidation`.
+pub const fn requires_kcmvp_validation(profile: Profile) -> bool {
+    match profile {
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => false,
+        Profile::Kcmvp => true,
+    }
+}
+
 /// The shortest HMAC key, in bits, `profile` admits. 112 is the module's approved minimum: SP
 /// 800-131A r2 §10 Table 9 (p. 20) disallows shorter keys for MAC generation, and the AWS-LC FIPS
 /// 3.1.0 security policies list "Key Length: 112-524288" (Table 5, p. 9). `bsi` takes the 128 of
@@ -2569,6 +2585,23 @@ mod tests {
                 | Profile::Kcmvp => false,
             };
             assert_eq!(kdf_info_may_be_empty(p), may, "{p}");
+        }
+    }
+
+    #[test]
+    fn only_kcmvp_requires_a_kcmvp_validation() {
+        for &p in Profile::ALL {
+            let requires = match p {
+                Profile::Kcmvp => true,
+                Profile::Unrestricted
+                | Profile::Preferred
+                | Profile::Cnsa2
+                | Profile::Cnsa1
+                | Profile::Bsi
+                | Profile::Fips1403
+                | Profile::Fips1402 => false,
+            };
+            assert_eq!(requires_kcmvp_validation(p), requires, "{p}");
         }
     }
 
