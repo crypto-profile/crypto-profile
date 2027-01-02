@@ -1,6 +1,6 @@
 # `kcmvp` 프로파일 사용 안내
 
-> 이 문서는 영어 원문 [`docs/kcmvp.md`](../kcmvp.md)를 번역한 것입니다. 두 문서의 내용이 다르면 영어 원문이 우선합니다. 이 번역은 아직 프로젝트 외부의 한국어 능통자가 검토하지 않았습니다.
+> 이 문서는 영어 원문 [`docs/kcmvp.md`](../kcmvp.md)를 번역한 것입니다. 두 문서의 내용이 다르면 영어 원문이 우선합니다. 이 번역은 아직 한국어 능통자의 검토를 받지 않았습니다.
 
 이 안내서는 빈 프로젝트에서 시작해 `kcmvp` 프로파일로 TLS 1.3 서버와 클라이언트를 만들고 TLS 밖의 기능을 쓰는 데까지를 다룹니다. `kcmvp`에만 해당하는 내용만 다루며, 자세한 내용은 [`usage.md`](../usage.md)와 [`profiles.md`](../profiles.md)(영어)에 있습니다.
 
@@ -14,7 +14,7 @@
 
 **크레이트가 직접 해석한 부분.** GVI의 두 Part 어디에도 TLS에 관한 규정은 없습니다. `kcmvp`가 TLS 1.3만 허용한다는 점, TLS 1.3의 HKDF가 GVI의 키 유도 방식에 부합한다는 점, 하이브리드 안의 ML-KEM-768이 비보안 구성요소에 해당한다는 점은 모두 크레이트의 해석이며, KCMVP의 공식 판단이 아닙니다(10절).
 
-**판(edition).** 2025년 판은 발행 기관이 공개하지 않은 사본으로 읽었습니다. 발행 기관이 배포한 각 판의 사본과 그 링크 및 SHA-256은 아직 확보하지 못했습니다([sources](../sources.md#south-korea)).
+**판(edition).** 2025년 판은 발행 기관이 직접 배포한 파일이 아닌 사본으로 읽었습니다. 발행 기관이 배포한 각 판의 사본과 그 링크 및 SHA-256은 아직 확보하지 못했습니다([sources](../sources.md#south-korea)).
 
 ## 2. 백엔드와 링크 방식 선택
 
@@ -29,11 +29,13 @@
 cargo add crypto-profile-awslc4
 ```
 
+이 프로파일은 0.10.4 다음 릴리스부터 사용할 수 있습니다.
+
 아래 예제처럼 `use crypto_profile_awslc4 as crypto;`라고 써 두면, 모듈 계열을 바꿀 때 `Cargo.toml`의 한 줄과 `use` 한 줄만 고치면 됩니다. Linux x86_64와 aarch64에서는 기본적으로 모듈을 정적으로 링크하며, `AWS_LC_FIPS_SYS_STATIC=0`으로 동적 링크를 선택합니다. macOS에서는 동적 링크만 가능합니다. 링크 방식마다 별개의 모듈이며 각각 자체 CMVP 인증서를 가지고, CMVP 인증서는 KCMVP에 관해 아무것도 말해 주지 않습니다. 자세한 내용: [`usage.md`](../usage.md) 1절과 2절.
 
 ## 3. 빌드 사전 요구사항
 
-빌드 과정에서 AWS-LC FIPS 모듈을 소스에서 컴파일하므로, 빌드 호스트에는 C와 C++ 컴파일러, CMake, Go, Perl이 필요하고, 바인딩을 생성하는 플랫폼에서는 clang(libclang)도 필요합니다([`usage.md`](../usage.md) 4절).
+빌드 과정에서 AWS-LC FIPS 모듈을 소스에서 컴파일하므로, 빌드 호스트에는 C와 C++ 컴파일러, CMake, Go, Perl이 필요하고, 바인딩을 생성하는 플랫폼에서는 clang(libclang)도 필요합니다. Rust 1.99.1 이상도 필요합니다([`usage.md`](../usage.md) 4절).
 
 ## 4. `kcmvp` 선택
 
@@ -58,11 +60,11 @@ pub fn select(name: &str) -> Result<(Resolved, Admitted), Box<dyn std::error::Er
 | 암호 스위트 | TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256 |
 | 키 교환 그룹 | SecP256r1MLKEM768, secp256r1 |
 | 서명 방식 | ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256 |
-| 이쪽의 키 | ECDSA P-256 (`SignatureAlgorithm::EcdsaP256Sha256`) |
+| 자신의 인증서 키 | ECDSA P-256 (`SignatureAlgorithm::EcdsaP256Sha256`) |
 
 ## 5. TLS 1.3 서버와 클라이언트
 
-이쪽의 키는 프로파일에 따라 생성하고, 인증서 서명 요청은 사용하는 CA에 보냅니다.
+자신의 인증서 키는 프로파일에 따라 생성하고, 인증서 서명 요청은 사용하는 CA에 보냅니다.
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -113,11 +115,47 @@ pub fn client(r: &Resolved, roots_pem: &[u8]) -> Result<ClientConfig, Box<dyn st
 }
 ```
 
-만들어진 설정은 다시 내보낸 `crypto::rustls`를 통해 여느 rustls 설정처럼 사용하십시오. [`usage.md`](../usage.md) 5절에서 설명하는 경우가 아니면 `rustls`를 직접 의존성으로 선언하지 마십시오. 키 공유(key share) 선택기는 `client_config`가 직접 설정합니다.
+`read_chain`은 CA가 돌려준 PEM 인증서 체인을 `server`가 받는 형식으로 바꿉니다. 나머지 두 함수는 만들어진 설정을 TCP 연결에서 사용해 각각 한 번씩 메시지를 주고받습니다.
+
+```rust
+use crypto_profile_awslc4 as crypto;
+use crypto::rustls::pki_types::pem::{self, PemObject};
+use crypto::rustls::pki_types::{CertificateDer, ServerName};
+use crypto::rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, Stream};
+use std::io::{Error, Read, Result, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+pub fn read_chain(chain_pem: &[u8]) -> std::result::Result<Vec<CertificateDer<'static>>, pem::Error> {
+    CertificateDer::pem_slice_iter(chain_pem).collect()
+}
+
+pub fn answer(config: Arc<ServerConfig>, mut tcp: TcpStream) -> Result<()> {
+    let mut conn = ServerConnection::new(config).map_err(Error::other)?;
+    let mut request = [0; 4];
+    let mut tls = Stream::new(&mut conn, &mut tcp);
+    tls.read_exact(&mut request)?;
+    tls.write_all(b"pong")?;
+    conn.send_close_notify();
+    conn.complete_io(&mut tcp).map(|_| ())
+}
+
+pub fn ask(config: Arc<ClientConfig>, host: &str, mut tcp: TcpStream) -> Result<Vec<u8>> {
+    let name = ServerName::try_from(host.to_string()).map_err(Error::other)?;
+    let mut conn = ClientConnection::new(config, name).map_err(Error::other)?;
+    let mut tls = Stream::new(&mut conn, &mut tcp);
+    tls.write_all(b"ping")?;
+    let mut reply = Vec::new();
+    tls.read_to_end(&mut reply)?;
+    Ok(reply)
+}
+```
+
+이 설정은 일반적인 rustls 설정이며, 다시 내보낸 `crypto::rustls`를 통해 사용합니다. [`usage.md`](../usage.md) 5절에서 설명하는 경우가 아니면 `rustls`를 직접 의존성으로 선언하지 마십시오. `tokio-rustls`를 쓸 때는 `default-features = false`로 지정하십시오. 기본 기능은 rustls의 기본 제공 provider를 추가합니다. 키 공유(key share) 선택기는 `client_config`가 직접 설정합니다.
 
 - **두 `kcmvp` 상대 사이에서는** TLS 1.3, SecP256r1MLKEM768, TLS_AES_256_GCM_SHA384, ecdsa_secp256r1_sha256 서명으로 핸드셰이크가 이루어집니다.
-- **secp256r1만 제시하는 상대**는 secp256r1로 연결됩니다. P-384, X25519, X25519MLKEM768, SecP384r1MLKEM1024, MLKEM1024 중 어느 하나만 제시하는 상대, ChaCha20-Poly1305만 제시하는 상대, TLS 1.2만 지원하는 상대는 연결할 수 없습니다.
-- **상대의 RSA-2048 또는 RSA-3072 인증서**는 rsa_pss_rsae_sha256으로 핸드셰이크에 서명할 수 있습니다. 이쪽의 키는 ECDSA P-256만 가능합니다.
+- **secp256r1만 제시하는 상대**는 secp256r1로 연결됩니다. 제시하는 키 교환 그룹이 모두 P-384, X25519, X25519MLKEM768, SecP384r1MLKEM1024, MLKEM1024에 속하는 상대, ChaCha20-Poly1305만 제시하는 상대, TLS 1.2만 지원하는 상대는 연결할 수 없습니다.
+- **상대의 RSA-2048 또는 RSA-3072 인증서**는 rsa_pss_rsae_sha256으로 핸드셰이크에 서명할 수 있습니다. 기본값처럼 6절의 옵션이 꺼져 있으면 RSA-4096처럼 기본 검증기가 받아들이는 다른 크기의 RSA 인증서도 연결됩니다. 자신의 인증서 키는 ECDSA P-256만 가능합니다.
 
 ## 6. 상대방 인증서
 
@@ -126,7 +164,7 @@ pub fn client(r: &Resolved, roots_pem: &[u8]) -> Result<ClientConfig, Box<dyn st
 - **키**(말단과 발급자 모두): P-256, 또는 정확히 2048비트나 3072비트이고 공개 지수가 2^16 < e < 2^256인 홀수인 RSA.
 - **경로 위의 서명:** SHA-256을 쓰는 ECDSA P-256, 또는 SHA-256을 쓰는 RSA-PSS.
 
-**따라서 이 규칙은 RSA PKCS#1 v1.5로 서명된 체인을 거부하며, 공개 RSA 체인은 대부분 여기에 해당합니다.** 경로에 P-384, P-521, RSA-4096 키가 있는 경우도 거부합니다. 옵션을 켜기 전에 상대 시스템의 CA가 어떤 알고리즘으로 서명하는지 확인하십시오. 거부될 때는 프로파일과 위반 내용을 담은 `TlsError::PeerCertificate`가 전달됩니다.
+**따라서 이 규칙은 RSA PKCS#1 v1.5로 서명된 체인을 거부하며, 공개적으로 신뢰되는 CA가 발급한 RSA 인증서 체인은 대부분 여기에 해당합니다.** 경로에 P-384, P-521, RSA-4096 키가 있는 경우도 거부합니다. 옵션을 켜기 전에 상대 시스템의 CA가 어떤 알고리즘으로 서명하는지 확인하십시오. 거부될 때는 프로파일과 위반 내용을 담은 `TlsError::PeerCertificate`가 전달됩니다.
 
 규칙이 있는 정책은 strict 빌더를 사용해야 합니다. `tls::client_config`는 그런 정책도 그대로 받습니다. 다음 서버는 클라이언트 인증서를 요구하고 그 인증서에 규칙을 적용합니다.
 
@@ -194,9 +232,9 @@ pub fn mutual_tls_client(
 | 키 캡슐화(`kem`) | 없음 | 모든 ML-KEM 파라미터 집합 |
 | 키 전송(`key_transport`) | SHA-256을 쓰는 RSA-OAEP 3072, 그다음 2048 | RSA-4096, SHA-1, SHA-384, SHA-512 |
 
-거부된 알고리즘은 `CryptoError::NotInProfile`입니다. HKDF salt가 `None`이거나 비어 있으면 RFC 5869의 기본값인 HashLen 길이의 0 바이트가 되며, 아래 예제가 이 방식을 씁니다. 두 가지 sealed box는 모두 허용되지 않습니다. `sealbox`에는 P-384 ECDH가, `sealbox::mlkem`에는 ML-KEM-1024가 필요하기 때문입니다.
+거부된 알고리즘은 `CryptoError::NotInProfile`입니다. HKDF salt가 `None`이거나 비어 있으면 RFC 5869의 기본값인, 해시 출력 길이(HashLen)만큼 0x00으로 채운 바이트열이 되며, 아래 예제가 이 방식을 씁니다. 또한 GVI는 이러한 키 유도에 쓰는 키를 암호모듈이 직접 설정하거나 난수발생기로 생성하도록 요구하는데, HKDF에서는 salt가 그 키입니다(Part 1 D.2, 85쪽). 크레이트는 호출자가 넘긴 salt의 출처를 확인할 수 없으며, 0x00 바이트열은 암호모듈이 아니라 크레이트가 설정합니다. HMAC 키는 난수발생기와 같이 GVI가 정한 중요보안매개변수(SSP) 생성 방법으로 만들어야 하며(Part 2, 56쪽), 이를 충족하는 것은 호출자의 책임입니다. 두 가지 sealed box는 모두 허용되지 않습니다. `sealbox`에는 P-384 ECDH가, `sealbox::mlkem`에는 ML-KEM-1024가 필요하기 때문입니다.
 
-다음은 송신자가 수신자의 P-256 공개키와 키를 설정하고, HKDF-SHA256으로 AES-256-GCM 키를 유도해 메시지를 암호화하는 예입니다.
+다음은 송신자가 수신자의 P-256 공개키로 ECDH 키 설정을 수행하고, HKDF-SHA256으로 AES-256-GCM 키를 유도해 메시지를 암호화하는 예입니다.
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -226,7 +264,7 @@ pub fn seal_to(recipient_public: &[u8], aad: &[u8], message: &[u8]) -> Result<Se
 }
 ```
 
-수신자는 `ecdh::StaticKey::from_pkcs8_der`로 불러온 정적 P-256 키를 가지고, 같은 `info`로 같은 키를 유도합니다.
+수신자는 `ecdh::StaticKey::from_pkcs8_der`로 불러온 정적 P-256 키를 가지고, 같은 `info`로 같은 키를 유도합니다. 이 키는 크레이트 밖에서 만들어야 합니다(예: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER`). 송신자에게는 `StaticKey::public_key()`가 돌려주는 65바이트 비압축 점을 전달하십시오.
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -267,7 +305,7 @@ pub fn open_from(
 
 `assert_module_approves(&r)`와 `assert_admitted_approved(&a, families)`는 첫 번째 검사로 `kcmvp`를 `CryptoError::NoKcmvpValidation`("no KCMVP validation is known for the running module")으로 거부합니다. 이 거부는 FIPS 모드 검사보다 먼저 이루어지고, 양자내성 옵션의 설정과 관계없으며, 빈 목록을 포함한 어떤 계열 목록에도 적용됩니다. `requires_kcmvp_validation(profile)`은 `kcmvp`에 대해서만 참입니다.
 
-검증 의무가 있는 배포 환경은 이 거부에서 멈춰야 합니다. 검증 의무가 없는 환경은 이 거부를 기록하고 계속 진행하되, 다른 모든 거부는 그대로 돌려줄 수 있습니다.
+검증 의무가 있는 배포 환경은 이 거부에서 멈춰야 합니다. 검증 의무가 없는 환경은 이 거부를 기록하고 계속 진행할 수 있지만, 그 밖의 거부는 모두 그대로 반환해야 합니다. `kcmvp`에서는 이 거부가 가장 먼저 반환되어 `NotFips`를 포함한 다른 거부가 드러나지 않으므로, `fips::assert_fips_module()`도 함께 호출하십시오.
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -287,7 +325,7 @@ pub fn report_approval(r: &Resolved, a: &Admitted, families: &[Family]) -> Resul
 }
 ```
 
-이때도 프로파일의 암호알고리즘 집합은 모든 연결과 모든 호출에 그대로 적용되지만, 모듈이 그 집합에 대해 승인되었음을 보여 주는 것은 아무것도 없습니다.
+이때도 프로파일의 암호알고리즘 집합은 모든 핸드셰이크와 모든 호출에 그대로 적용되지만(상대방 인증서에는 6절의 옵션을 켠 경우에만 적용됩니다), 모듈이 그 집합에 대해 승인되었음을 보여 주는 것은 아무것도 없습니다.
 
 **FIPS 호출은 CMVP에 관한 질문에만 답합니다.** `fips::approval`, `fips::certificate`, `fips::assert_fips_client_config`, `fips::assert_fips_server_config`는 프로파일을 받지 않으며, `tls::Policy`에도 프로파일 정보가 없습니다. `kcmvp`로 만든 설정은 FIPS 모드에서 `assert_fips_client_config`와 `assert_fips_server_config`를 통과하지만, 이는 KCMVP에 관해 아무것도 말해 주지 않습니다. 그래도 시작할 때 `fips::assert_fips_module()`은 호출하십시오. FIPS 모드가 아닌 모듈을 거부하는 것이 이 호출입니다([`usage.md`](../usage.md#8-two-different-fips-questions)).
 
@@ -296,10 +334,10 @@ pub fn report_approval(r: &Resolved, a: &Admitted, families: &[Family]) -> Resul
 다음 항목은 [`profiles.md`](../profiles.md#4-named-residuals) 4절의 42번부터 47번 항목에 있습니다.
 
 - **두 모듈 어느 쪽에 대해서도 알려진 KCMVP 검증이 없습니다**(42번 항목).
-- **TLS 1.3만 허용하는 것은 크레이트의 해석입니다.** TLS 1.3의 HKDF-Extract는 GVI의 키 유도 방식(Part 1 D.2, 85쪽)과 마찬가지로 (EC)DHE 공유 비밀을 HMAC의 메시지로 받으며, SecP256r1MLKEM768은 Part 1 C.5의 예시처럼 ECDH 비밀을 앞에 둡니다. TLS 1.2의 PRF는 premaster secret을 HMAC의 키로 받으므로, 규정 문서나 시험기관이 달리 밝히기 전까지 TLS 1.2는 제외합니다. 이는 KCMVP의 공식 판단이 아닙니다(43번 항목).
+- **TLS 1.3만 허용하는 것은 크레이트의 해석입니다.** TLS 1.3의 HKDF-Extract는 GVI의 키 유도 방식(Part 1 D.2, 85쪽)과 마찬가지로 (EC)DHE 공유 비밀을 HMAC의 메시지로 받으며, SecP256r1MLKEM768은 Part 1 C.5의 예시처럼 ECDH 비밀을 앞에 둡니다. TLS 1.2의 PRF는 premaster secret을 HMAC의 키로 받습니다. GVI는 키 유도를 목적으로 하는 핵심보안매개변수(CSP)인 경우에만 이를 허용하는데, 크레이트는 premaster secret이 이에 해당한다고 주장하지 않습니다. 따라서 규정 문서나 시험기관이 달리 밝히기 전까지 TLS 1.2는 제외합니다. 이는 KCMVP의 공식 판단이 아닙니다(43번 항목).
 - **ML-KEM-768에 대해서는 어떤 보안성도 주장하지 않습니다.** Part 1 C.5(79-81쪽)는 하이브리드의 양자내성 암호 부분을 비보안 구성요소로 다루며, 특정 알고리즘을 지정하지 않습니다. 이것이 ML-KEM-768을 포함한다는 것은 크레이트의 해석입니다. SecP256r1MLKEM768에서 보안성의 근거는 ECDH P-256입니다(44번 항목).
-- **GCM IV.** Part 1 C.1(74-75쪽)은 GCM IV의 생성 및 복구 방법과, 키 하나당 2^32회의 호출 한도를 정합니다. 45번 항목은 크레이트의 구성을 이에 비추어 설명하며, C.1에 부합한다고 주장하지 않습니다. TLS 밖에서는 모듈이 암호화할 때마다 내부에서 96비트 nonce를 생성하고, 하나의 `aead::Key` 객체는 2^32 + 1번째 암호화를 `CryptoError::AeadLimit`으로 거부합니다. 같은 키 바이트로 만든 객체 두 개는 각각 2^32회를 씁니다. 난수는 모듈의 난수발생기(DRBG)에서 나오며, 이 난수발생기에 대해 크레이트가 알고 있는 KCMVP 검증은 없습니다. TLS 1.3 레코드에서 nonce는 연결의 IV와 레코드 순서 번호를 XOR한 값입니다. QUIC 패킷은 호출자가 만든 nonce로, 모듈의 TLS 1.3 IV 단위 밖에서 암호화됩니다. 태그는 128비트입니다.
-- **P-256의 ECDH cofactor**는 1이므로, Part 2의 cofactor 선택 사항은 아무것도 바꾸지 않습니다(46번 항목).
+- **GCM IV.** Part 1 C.1(74-75쪽)은 GCM IV의 생성 및 복구 방법과, 키 하나당 2^32회의 호출 한도를 정합니다. C.1은 또한 암호화를 2^32 − 1회 수행한 뒤에는 키를 변경하도록 요구합니다. `AeadLimit`은 그보다 한 번 늦게 동작하므로, C.1을 따르려면 2^32 − 1회 암호화한 뒤 직접 키를 교체해야 합니다. 45번 항목은 크레이트의 구성을 이에 비추어 설명하며, C.1에 부합한다고 주장하지 않습니다. TLS 밖에서는 모듈이 암호화할 때마다 내부에서 96비트 nonce를 생성하고, 하나의 `aead::Key` 객체는 2^32 + 1번째 암호화를 `CryptoError::AeadLimit`으로 거부합니다. 같은 키 바이트로 객체를 두 개 만들면 한도는 객체마다 따로 적용되어 각각 2^32회까지 암호화할 수 있습니다. 난수는 모듈의 난수발생기(DRBG)에서 나오며, 이 난수발생기에 대해 크레이트가 알고 있는 KCMVP 검증은 없습니다. TLS 1.3 레코드에서 nonce는 연결의 IV와 레코드 순서 번호를 XOR한 값입니다. QUIC 패킷은 호출자가 만든 nonce로, 모듈의 TLS 1.3 IV 단위 밖에서 암호화됩니다. 태그는 128비트입니다.
+- **P-256의 ECDH 여인자(cofactor)**는 1이므로, Part 2의 여인자 곱셈 옵션은 결과를 바꾸지 않습니다(46번 항목).
 
 ## 11. 아직 제공하지 않는 한국 암호알고리즘
 

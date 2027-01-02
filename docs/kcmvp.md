@@ -27,11 +27,13 @@ Depend on exactly one backend. `kcmvp` has the same lists on both.
 cargo add crypto-profile-awslc4
 ```
 
+The profile is in the releases after 0.10.4.
+
 Write `use crypto_profile_awslc4 as crypto;`, as the samples below do, so that a change of module line is one line of `Cargo.toml` and one `use`. On Linux x86_64 and aarch64 the module is linked statically by default; `AWS_LC_FIPS_SYS_STATIC=0` links it dynamically, the only linkage on macOS. Each linkage is a separate module with its own CMVP certificate, and a CMVP certificate says nothing about KCMVP. Details: [`usage.md`](usage.md) sections 1 and 2.
 
 ## 3. Build prerequisites
 
-The build compiles the AWS-LC FIPS module from source, so the build host needs a C and C++ compiler, CMake, Go, Perl, and clang (libclang) where bindings are generated ([`usage.md`](usage.md) section 4).
+The build compiles the AWS-LC FIPS module from source, so the build host needs a C and C++ compiler, CMake, Go, Perl, clang (libclang) where bindings are generated, and Rust 1.99.1 or later ([`usage.md`](usage.md) section 4).
 
 ## 4. Selecting `kcmvp`
 
@@ -111,11 +113,47 @@ pub fn client(r: &Resolved, roots_pem: &[u8]) -> Result<ClientConfig, Box<dyn st
 }
 ```
 
-Use the configurations as any rustls configuration, through the re-exported `crypto::rustls`; do not declare `rustls` as a dependency of your own except as [`usage.md`](usage.md) section 5 describes. `client_config` sets the key-share selector itself.
+`read_chain` turns the CA's PEM chain into what `server` takes, and the other two use the configurations on a TCP connection, one exchange each:
+
+```rust
+use crypto_profile_awslc4 as crypto;
+use crypto::rustls::pki_types::pem::{self, PemObject};
+use crypto::rustls::pki_types::{CertificateDer, ServerName};
+use crypto::rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, Stream};
+use std::io::{Error, Read, Result, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+pub fn read_chain(chain_pem: &[u8]) -> std::result::Result<Vec<CertificateDer<'static>>, pem::Error> {
+    CertificateDer::pem_slice_iter(chain_pem).collect()
+}
+
+pub fn answer(config: Arc<ServerConfig>, mut tcp: TcpStream) -> Result<()> {
+    let mut conn = ServerConnection::new(config).map_err(Error::other)?;
+    let mut request = [0; 4];
+    let mut tls = Stream::new(&mut conn, &mut tcp);
+    tls.read_exact(&mut request)?;
+    tls.write_all(b"pong")?;
+    conn.send_close_notify();
+    conn.complete_io(&mut tcp).map(|_| ())
+}
+
+pub fn ask(config: Arc<ClientConfig>, host: &str, mut tcp: TcpStream) -> Result<Vec<u8>> {
+    let name = ServerName::try_from(host.to_string()).map_err(Error::other)?;
+    let mut conn = ClientConnection::new(config, name).map_err(Error::other)?;
+    let mut tls = Stream::new(&mut conn, &mut tcp);
+    tls.write_all(b"ping")?;
+    let mut reply = Vec::new();
+    tls.read_to_end(&mut reply)?;
+    Ok(reply)
+}
+```
+
+The configurations are ordinary rustls configurations, used through the re-exported `crypto::rustls`; do not declare `rustls` as a dependency of your own except as [`usage.md`](usage.md) section 5 describes. With `tokio-rustls`, set `default-features = false`: its defaults add rustls's stock provider. `client_config` sets the key-share selector itself.
 
 - **Between two `kcmvp` peers** the handshake is TLS 1.3 on SecP256r1MLKEM768, with TLS_AES_256_GCM_SHA384 and an ecdsa_secp256r1_sha256 signature.
-- **A peer that offers only secp256r1** connects on it. A peer that offers only P-384, X25519, X25519MLKEM768, SecP384r1MLKEM1024 or MLKEM1024, only ChaCha20-Poly1305, or only TLS 1.2 cannot connect.
-- **A peer's RSA-2048 or RSA-3072 certificate** can sign the handshake with rsa_pss_rsae_sha256. This side's own key is ECDSA P-256 only.
+- **A peer that offers only secp256r1** connects on it. A peer cannot connect if every group it offers is one of P-384, X25519, X25519MLKEM768, SecP384r1MLKEM1024 and MLKEM1024, or if it offers only ChaCha20-Poly1305 or only TLS 1.2.
+- **A peer's RSA-2048 or RSA-3072 certificate** can sign the handshake with rsa_pss_rsae_sha256. With the option of section 6 off, which is the default, other RSA sizes the baseline verifier accepts, such as RSA-4096, connect too. This side's own key is ECDSA P-256 only.
 
 ## 6. Peer certificates
 
@@ -192,7 +230,7 @@ A key made under one `Resolved` is admitted again by `certified_key` under anoth
 | Key encapsulation (`kem`) | none | every ML-KEM parameter set |
 | Key transport (`key_transport`) | RSA-OAEP 3072, then 2048, with SHA-256 | RSA-4096; SHA-1, SHA-384, SHA-512 |
 
-A refused algorithm is `CryptoError::NotInProfile`. An HKDF salt of `None`, or an empty one, is RFC 5869's default of HashLen zero bytes, as the samples below use. Neither sealed box is admitted: `sealbox` needs ECDH on P-384 and `sealbox::mlkem` needs ML-KEM-1024.
+A refused algorithm is `CryptoError::NotInProfile`. An HKDF salt of `None`, or an empty one, is RFC 5869's default of HashLen zero bytes, as the samples below use. The GVI also has the module set the key of a derivation like this or generate it with its DRBG, and in HKDF that key is the salt (Part 1 D.2, p. 85); the crate cannot check where your salt came from, and sets the zeros itself rather than in the module. An HMAC key must come from one of the GVI's SSP generation methods, such as an approved DRBG (Part 2 p. 56), which is yours to meet. Neither sealed box is admitted: `sealbox` needs ECDH on P-384 and `sealbox::mlkem` needs ML-KEM-1024.
 
 A sender that agrees a key with a recipient's P-256 public key, derives an AES-256-GCM key with HKDF-SHA256, and seals a message:
 
@@ -224,7 +262,7 @@ pub fn seal_to(recipient_public: &[u8], aad: &[u8], message: &[u8]) -> Result<Se
 }
 ```
 
-The recipient holds a static P-256 key, imported with `ecdh::StaticKey::from_pkcs8_der`, and derives the same key from the same `info`:
+The recipient holds a static P-256 key, imported with `ecdh::StaticKey::from_pkcs8_der`, and derives the same key from the same `info`. Make that key outside the crate, for example with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER`, and give senders `StaticKey::public_key()`, the 65-byte uncompressed point:
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -265,7 +303,7 @@ The seal draws the nonce inside the module; there is no way to seal under a nonc
 
 `assert_module_approves(&r)` and `assert_admitted_approved(&a, families)` refuse `kcmvp` with `CryptoError::NoKcmvpValidation`, "no KCMVP validation is known for the running module", as their first check: before the FIPS-mode check, with or without the post-quantum option, and for every family list, the empty one included. `requires_kcmvp_validation(profile)` is true for `kcmvp` only.
 
-A deployment with a validation obligation stops at that refusal. One with none can log it and go on, while still returning every other refusal:
+A deployment with a validation obligation stops at that refusal. One with none can log it and go on, but must still return every other refusal. Under `kcmvp` this refusal comes first and hides the others, `NotFips` included, so call `fips::assert_fips_module()` as well:
 
 ```rust
 use crypto_profile_awslc4 as crypto;
@@ -285,7 +323,7 @@ pub fn report_approval(r: &Resolved, a: &Admitted, families: &[Family]) -> Resul
 }
 ```
 
-The profile's algorithm set still governs every connection and every call; nothing then says the module is approved for it.
+The profile's algorithm set still governs every handshake and every call, and peer certificates only with the option of section 6 on; nothing then says the module is approved for it.
 
 **The FIPS calls answer CMVP questions only.** `fips::approval`, `fips::certificate`, `fips::assert_fips_client_config` and `fips::assert_fips_server_config` take no profile, and a `tls::Policy` carries none. A configuration built from `kcmvp` passes `assert_fips_client_config` and `assert_fips_server_config` in FIPS mode, and that says nothing about KCMVP. Call `fips::assert_fips_module()` at start-up all the same: it is what refuses a module that is not in FIPS mode ([`usage.md`](usage.md#8-two-different-fips-questions)).
 
@@ -294,9 +332,9 @@ The profile's algorithm set still governs every connection and every call; nothi
 These are in [`profiles.md`](profiles.md#4-named-residuals), section 4, items 42 to 47:
 
 - **No KCMVP validation is known** for either module (item 42).
-- **TLS 1.3 only is the crate's reading.** TLS 1.3's HKDF-Extract takes the (EC)DHE shared secret as the HMAC message, as the GVI's key derivation does (Part 1 D.2, p. 85), and SecP256r1MLKEM768 puts the ECDH secret first, as Part 1 C.5's example does. TLS 1.2's PRF takes the premaster secret as the HMAC key, so TLS 1.2 is left out until a text or a test lab says otherwise. This is not a KCMVP ruling (item 43).
+- **TLS 1.3 only is the crate's reading.** TLS 1.3's HKDF-Extract takes the (EC)DHE shared secret as the HMAC message, as the GVI's key derivation does (Part 1 D.2, p. 85), and SecP256r1MLKEM768 puts the ECDH secret first, as Part 1 C.5's example does. TLS 1.2's PRF takes the premaster secret as the HMAC key, which the GVI allows only for a CSP meant for deriving keys; the crate does not claim that for the premaster secret, so TLS 1.2 is left out until a text or a test lab says otherwise. This is not a KCMVP ruling (item 43).
 - **No security is claimed for ML-KEM-768.** Part 1 C.5 (pp. 79-81) treats the post-quantum half of a hybrid as a non-security component and names no algorithm; that it covers ML-KEM-768 is the crate's reading. In SecP256r1MLKEM768 the claim rests on ECDH P-256 (item 44).
-- **GCM IVs.** Part 1 C.1 (pp. 74-75) sets how a GCM IV is built and restored, and a limit of 2^32 calls per key. Item 45 sets out the crate's construction against it, and claims no conformance with C.1. Outside TLS, the module draws a 96-bit nonce inside every seal, and one `aead::Key` object refuses its 2^32 + 1th seal with `CryptoError::AeadLimit`; two objects made from the same key bytes each get 2^32. The random bits come from the module's DRBG, for which the crate knows of no KCMVP validation. In TLS 1.3 records the nonce is the connection's IV XOR the record sequence number. QUIC packets are sealed under a nonce the caller builds, outside the module's TLS 1.3 IV unit. Tags are 128 bits.
+- **GCM IVs.** Part 1 C.1 (pp. 74-75) sets how a GCM IV is built and restored, and a limit of 2^32 calls per key, and has the key changed after 2^32 − 1 encryptions. `AeadLimit` comes one seal later than that, so a caller who follows C.1 replaces the key after 2^32 − 1 seals. Item 45 sets out the crate's construction against it, and claims no conformance with C.1. Outside TLS, the module draws a 96-bit nonce inside every seal, and one `aead::Key` object refuses its 2^32 + 1th seal with `CryptoError::AeadLimit`; two objects made from the same key bytes each get 2^32. The random bits come from the module's DRBG, for which the crate knows of no KCMVP validation. In TLS 1.3 records the nonce is the connection's IV XOR the record sequence number. QUIC packets are sealed under a nonce the caller builds, outside the module's TLS 1.3 IV unit. Tags are 128 bits.
 - **The ECDH cofactor** of P-256 is 1, so Part 2's cofactor option changes nothing (item 46).
 
 ## 11. Korean algorithms not yet offered
