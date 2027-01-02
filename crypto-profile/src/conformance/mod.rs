@@ -1463,7 +1463,7 @@ macro_rules! conformance_tests {
                             })
                         };
                         assert_eq!(
-                            hmac::Key::new(&a, m, &[7; 32]).map(|k| k.algorithm()),
+                            hmac::Key::new(&a, m, &[7; 64]).map(|k| k.algorithm()),
                             want,
                             "{p} {o} {m:?}"
                         );
@@ -1629,6 +1629,12 @@ macro_rules! conformance_tests {
                     .map(|k| k.as_bytes().to_vec());
                     let want = if info.is_empty() && p != Profile::Unrestricted {
                         Err(CryptoError::KdfInfoEmpty { profile: p })
+                    } else if p == Profile::Kcmvp && salt.len() == 13 {
+                        Err(CryptoError::KdfSaltLength {
+                            profile: p,
+                            bytes: 13,
+                            min_bytes: 32,
+                        })
                     } else {
                         Ok(d(&t["okm"]))
                     };
@@ -1642,13 +1648,14 @@ macro_rules! conformance_tests {
         fn conformance_wycheproof_hkdf() {
             let mut on = Options::default();
             on.cnsa1_unclassified_nss = true;
-            for (k, file, total, valid, empty_info, profiles) in [
+            for (k, file, total, valid, empty_info, short_salt, profiles) in [
                 (
                     KdfAlgorithm::HkdfSha256,
                     vectors::HKDF_SHA256,
                     86,
                     83,
                     31,
+                    22,
                     7,
                 ),
                 (
@@ -1657,6 +1664,7 @@ macro_rules! conformance_tests {
                     83,
                     80,
                     30,
+                    23,
                     8,
                 ),
                 (
@@ -1665,6 +1673,7 @@ macro_rules! conformance_tests {
                     83,
                     80,
                     30,
+                    25,
                     7,
                 ),
             ] {
@@ -1677,7 +1686,8 @@ macro_rules! conformance_tests {
                         continue;
                     }
                     exercised += 1;
-                    let (mut derived, mut refused_info, mut too_long) = (0, 0, 0);
+                    let (mut derived, mut refused_info, mut refused_salt, mut too_long) =
+                        (0, 0, 0, 0);
                     for c in &cases {
                         let spec = kdf::Spec::Hkdf {
                             algorithm: k,
@@ -1692,6 +1702,22 @@ macro_rules! conformance_tests {
                                 assert_eq!(
                                     got,
                                     Err(CryptoError::KdfInfoEmpty { profile: p }),
+                                    "{p} {k:?} tcId {}",
+                                    c.tc_id
+                                );
+                            }
+                            "valid"
+                                if p == Profile::Kcmvp
+                                    && (1..k.hash().output_len()).contains(&c.salt.len()) =>
+                            {
+                                refused_salt += 1;
+                                assert_eq!(
+                                    got,
+                                    Err(CryptoError::KdfSaltLength {
+                                        profile: p,
+                                        bytes: c.salt.len(),
+                                        min_bytes: k.hash().output_len(),
+                                    }),
                                     "{p} {k:?} tcId {}",
                                     c.tc_id
                                 );
@@ -1716,12 +1742,18 @@ macro_rules! conformance_tests {
                             other => panic!("{k:?} tcId {}: unknown result {other:?}", c.tc_id),
                         }
                     }
-                    let want = if p == Profile::Unrestricted {
-                        (valid, 0, 3)
-                    } else {
-                        (valid - empty_info, empty_info, 3)
+                    let want = match p {
+                        Profile::Unrestricted => (valid, 0, 0, 3),
+                        Profile::Kcmvp => {
+                            (valid - empty_info - short_salt, empty_info, short_salt, 3)
+                        }
+                        _ => (valid - empty_info, empty_info, 0, 3),
                     };
-                    assert_eq!((derived, refused_info, too_long), want, "{p} {k:?}");
+                    assert_eq!(
+                        (derived, refused_info, refused_salt, too_long),
+                        want,
+                        "{p} {k:?}"
+                    );
                 }
                 assert_eq!(exercised, profiles, "{k:?}");
             }

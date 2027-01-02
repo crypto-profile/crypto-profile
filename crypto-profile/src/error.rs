@@ -327,6 +327,15 @@ pub enum CryptoError {
         /// The profile.
         profile: Profile,
     },
+    /// An HKDF salt, other than an empty one, shorter than the profile admits.
+    KdfSaltLength {
+        /// The profile.
+        profile: Profile,
+        /// The salt's length in bytes.
+        bytes: usize,
+        /// The shortest salt the profile admits, in bytes.
+        min_bytes: usize,
+    },
     /// A profile that admits an empty KDF `info`, which the module does not approve; refused by
     /// `assert_admitted_approved` when the caller names `Family::Kdf` and the profile admits any
     /// KDF.
@@ -544,6 +553,14 @@ impl fmt::Display for CryptoError {
             CryptoError::KdfInfoEmpty { profile } => {
                 write!(f, "the {profile} profile refuses an empty KDF info")
             }
+            CryptoError::KdfSaltLength {
+                profile,
+                bytes,
+                min_bytes,
+            } => write!(
+                f,
+                "an HKDF salt of {bytes} bytes is shorter than the {min_bytes} bytes the {profile} profile requires"
+            ),
             CryptoError::KdfInfoMayBeEmpty { profile } => write!(
                 f,
                 "the {profile} profile admits an empty KDF info, which the module does not approve"
@@ -744,7 +761,7 @@ mod tests {
             cnsa1_unclassified_nss: false,
             refuse_256_bit_curves: false,
         };
-        let table: [(CryptoError, &str); 29] = [
+        let table: [(CryptoError, &str); 30] = [
             (
                 CryptoError::EmptyProfile {
                     profile: Profile::Cnsa1,
@@ -831,6 +848,14 @@ mod tests {
                     profile: Profile::Fips1403,
                 },
                 "the fips1403 profile refuses an empty KDF info",
+            ),
+            (
+                CryptoError::KdfSaltLength {
+                    profile: Profile::Kcmvp,
+                    bytes: 13,
+                    min_bytes: 32,
+                },
+                "an HKDF salt of 13 bytes is shorter than the 32 bytes the kcmvp profile requires",
             ),
             (
                 CryptoError::KdfInfoMayBeEmpty {

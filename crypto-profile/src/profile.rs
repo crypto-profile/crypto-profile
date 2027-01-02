@@ -131,8 +131,8 @@ impl Profile {
             },
             Profile::Kcmvp => GoverningText::Published {
                 documents: &[
-                    "NIS and NSR, Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
-                    "NIS and NSR, Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
+                    "KCMVP Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
+                    "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
                 ],
             },
         }
@@ -1015,7 +1015,7 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
     ],
 };
 
-/// `kcmvp`: the Cryptographic Module Implementation Guide (GVI) of NIS and NSR, Part 1 (December
+/// `kcmvp`: the KCMVP Cryptographic Module Implementation Guide (GVI), Part 1 (December
 /// 2025) and Part 2 (October 2025), less what the crate does not implement. An algorithm set, not
 /// a KCMVP validation. Page numbers are the printed ones.
 /// - TLS 1.3 only: neither part has a TLS rule; this is the crate's reading, not a KCMVP ruling.
@@ -1024,9 +1024,10 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
 /// - SecP256r1MLKEM768, secp256r1: Part 1 C.5 (pp. 79-81); Part 2 p. 6.
 /// - ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256: Part 2 p. 5.
 /// - Key ECDSA P-256 with SHA-256: Part 2 p. 5.
-/// - MACs: HMAC-SHA-512, 384, 256: Part 2 p. 4; tags, Part 1 p. 77. The key floor is the module's.
-/// - KDFs: HKDF and the one-step KDF, each with SHA-512, 384, 256: Part 1 C.5 and D.2 (p. 85). An
-///   empty `info` is refused.
+/// - MACs: HMAC-SHA-512, 384, 256: Part 2 p. 4; tags, Part 1 p. 77. A key is at
+///   least the hash's output length: Part 2 pp. 55-56.
+/// - KDFs: HKDF and the one-step KDF, each with SHA-512, 384, 256: Part 1 C.5 (pp. 80-81) and
+///   D.2 (p. 85). An empty `info`, or a non-empty salt shorter than the hash's output, is refused.
 /// - Key agreement: ECDH on P-256: Part 2 p. 6.
 /// - AEADs: AES-256-GCM, AES-128-GCM: Part 2 p. 3.
 /// - Hashes: SHA-512, 384, 256, SHA3-512, 384, 256: Part 2 p. 3.
@@ -1402,7 +1403,8 @@ pub const fn requires_kcmvp_validation(profile: Profile) -> bool {
 /// The shortest HMAC key, in bits, `profile` admits. 112 is the module's approved minimum: SP
 /// 800-131A r2 §10 Table 9 (p. 20) disallows shorter keys for MAC generation, and the AWS-LC FIPS
 /// 3.1.0 security policies list "Key Length: 112-524288" (Table 5, p. 9). `bsi` takes the 128 of
-/// TR-02102-1 Table 5.2 (p. 50). SP 800-107 r1 §5.3.2 (pp. 13-14): a key "shall have a security
+/// TR-02102-1 Table 5.2 (p. 50). `kcmvp`'s 256 is the lowest across its MACs; its minimum depends
+/// on the hash ([`mac_key_min_bits`]). SP 800-107 r1 §5.3.2 (pp. 13-14): a key "shall have a security
 /// strength that meets or exceeds the security strength required to protect the data".
 pub const fn mac_key_floor_bits(profile: Profile) -> usize {
     match profile {
@@ -1412,8 +1414,48 @@ pub const fn mac_key_floor_bits(profile: Profile) -> usize {
         | Profile::Cnsa2
         | Profile::Cnsa1
         | Profile::Fips1403
-        | Profile::Fips1402
-        | Profile::Kcmvp => 112,
+        | Profile::Fips1402 => 112,
+        Profile::Kcmvp => 256,
+    }
+}
+
+/// The shortest key, in bits, `profile` admits for `algorithm`: under `kcmvp` the hash's output
+/// length (KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025), HMAC, pp.
+/// 55-56), elsewhere [`mac_key_floor_bits`].
+pub const fn mac_key_min_bits(profile: Profile, algorithm: MacAlgorithm) -> usize {
+    match profile {
+        Profile::Kcmvp => 8 * algorithm.hash().output_len(),
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => mac_key_floor_bits(profile),
+    }
+}
+
+/// The shortest non-empty HKDF salt, in bytes, `profile` admits for `algorithm`: 0 where there is
+/// no minimum. Under `kcmvp` it is the hash's output length, because the salt is the key of
+/// extract's HMAC ([`mac_key_min_bits`]; GVI Part 1 (December 2025) C.5, pp. 80-81). The one-step
+/// KDF takes no salt. No salt, or an empty one, is always admitted: it is HashLen zero bytes.
+pub const fn hkdf_salt_min_len(profile: Profile, algorithm: KdfAlgorithm) -> usize {
+    match profile {
+        Profile::Kcmvp => match algorithm {
+            KdfAlgorithm::HkdfSha256 | KdfAlgorithm::HkdfSha384 | KdfAlgorithm::HkdfSha512 => {
+                algorithm.hash().output_len()
+            }
+            KdfAlgorithm::OneStepSha256
+            | KdfAlgorithm::OneStepSha384
+            | KdfAlgorithm::OneStepSha512 => 0,
+        },
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => 0,
     }
 }
 
@@ -2130,8 +2172,8 @@ mod tests {
                 Profile::Kcmvp,
                 Published {
                     documents: &[
-                        "NIS and NSR, Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
-                        "NIS and NSR, Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
+                        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
+                        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
                     ],
                 },
             ),
@@ -2615,11 +2657,43 @@ mod tests {
                 | Profile::Cnsa2
                 | Profile::Cnsa1
                 | Profile::Fips1403
-                | Profile::Fips1402
-                | Profile::Kcmvp => 112,
+                | Profile::Fips1402 => 112,
+                Profile::Kcmvp => 256,
             };
             assert_eq!(mac_key_floor_bits(p), floor, "{p}");
+            let mut lowest = usize::MAX;
+            for (m, output_bits) in [
+                (MacAlgorithm::HmacSha256, 256),
+                (MacAlgorithm::HmacSha384, 384),
+                (MacAlgorithm::HmacSha512, 512),
+            ] {
+                let want = if p == Profile::Kcmvp {
+                    output_bits
+                } else {
+                    floor
+                };
+                assert_eq!(mac_key_min_bits(p, m), want, "{p} {m:?}");
+                lowest = lowest.min(want);
+            }
+            assert_eq!(lowest, floor, "{p}");
         }
         assert_eq!(MAC_KEY_MAX_BITS, 524_288);
+    }
+
+    #[test]
+    fn only_kcmvp_sets_a_minimum_hkdf_salt() {
+        for &p in Profile::ALL {
+            for (k, output_len) in [
+                (KdfAlgorithm::HkdfSha256, 32),
+                (KdfAlgorithm::HkdfSha384, 48),
+                (KdfAlgorithm::HkdfSha512, 64),
+                (KdfAlgorithm::OneStepSha256, 0),
+                (KdfAlgorithm::OneStepSha384, 0),
+                (KdfAlgorithm::OneStepSha512, 0),
+            ] {
+                let want = if p == Profile::Kcmvp { output_len } else { 0 };
+                assert_eq!(hkdf_salt_min_len(p, k), want, "{p} {k:?}");
+            }
+        }
     }
 }

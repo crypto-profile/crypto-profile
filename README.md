@@ -66,7 +66,7 @@ A profile is an algorithm set, not a validation claim.
 - `bsi`: BSI TR-02102-2 and TR-02102-1, version 2026-01.
 - `fips1403`: what FIPS 140-3 approves under the published texts, with SP 800-52r2 governing TLS.
 - `fips1402`: what FIPS 140-2 approved, for peers whose boundary is 140-2.
-- `kcmvp`: the algorithm set of the Korean Cryptographic Module Implementation Guide (GVI) of NIS and NSR, Part 1 (December 2025) and Part 2 (October 2025), less what the crate does not implement, with TLS 1.3 only as the crate's reading. Not a KCMVP validation: the crate has found no evidence that either AWS-LC FIPS module holds one, and the module-approval calls always refuse it. See [`docs/profiles.md`](docs/profiles.md#kcmvp).
+- `kcmvp`: the algorithm set of the Korean KCMVP Cryptographic Module Implementation Guide (GVI), Part 1 (December 2025) and Part 2 (October 2025), less what the crate does not implement, with TLS 1.3 only as the crate's reading. Not a KCMVP validation: the crate has found no evidence that either AWS-LC FIPS module holds one, and the module-approval calls always refuse it. See [`docs/profiles.md`](docs/profiles.md#kcmvp).
 
 Resolution intersects the published profile set with module-line availability after Options, preserving preference order and reporting every line exclusion. This changes neither the governing text nor the module approval claim. See [per-line resolution](docs/decisions/0006-per-line-profile-resolution.md).
 

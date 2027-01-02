@@ -409,7 +409,7 @@ static KCMVP: PeerCertificateRule = PeerCertificateRule {
     },
     signatures: &[Ecdsa(P256, Sha256), RsaPss(Sha256)],
     citations: &[
-        "NIS and NSR, Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025), pp. 5, 102, 114",
+        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025), pp. 5, 102-103, 114",
     ],
 };
 

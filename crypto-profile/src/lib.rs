@@ -25,8 +25,8 @@ pub use capability::{
 pub mod profile;
 pub use profile::{
     AdmittedSelection, GoverningText, MAC_KEY_MAX_BITS, Options, ParseProfileError, Profile,
-    ProfileSpec, kdf_info_may_be_empty, mac_key_floor_bits, requires_kcmvp_validation,
-    select_admitted,
+    ProfileSpec, hkdf_salt_min_len, kdf_info_may_be_empty, mac_key_floor_bits, mac_key_min_bits,
+    requires_kcmvp_validation, select_admitted,
 };
 #[cfg(feature = "conformance")]
 pub mod conformance;
