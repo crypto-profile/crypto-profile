@@ -89,7 +89,7 @@ mod options_are_built_from_their_default {}
 ///     match p {
 ///         Profile::Unrestricted | Profile::Preferred => Some(false),
 ///         Profile::Cnsa2 | Profile::Cnsa1 | Profile::Bsi => Some(true),
-///         Profile::Fips1403 | Profile::Fips1402 => Some(true),
+///         Profile::Fips1403 | Profile::Fips1402 | Profile::Kcmvp => Some(true),
 ///         _ => None,
 ///     }
 /// }
@@ -102,7 +102,7 @@ mod options_are_built_from_their_default {}
 ///     match p {
 ///         Profile::Unrestricted | Profile::Preferred => Some(false),
 ///         Profile::Cnsa2 | Profile::Cnsa1 | Profile::Bsi => Some(true),
-///         Profile::Fips1403 | Profile::Fips1402 => Some(true),
+///         Profile::Fips1403 | Profile::Fips1402 | Profile::Kcmvp => Some(true),
 ///     }
 /// }
 /// assert_eq!(government(Profile::Bsi), Some(true));

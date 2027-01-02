@@ -351,7 +351,12 @@ pub mod mlkem {
             let unrestricted = under(Profile::Unrestricted);
             let dk = key(&unrestricted);
             let blob = sealed(&unrestricted, &dk);
-            for p in [Profile::Bsi, Profile::Cnsa1, Profile::Fips1402] {
+            for p in [
+                Profile::Bsi,
+                Profile::Cnsa1,
+                Profile::Fips1402,
+                Profile::Kcmvp,
+            ] {
                 let a = under(p);
                 let refused = not_in_profile(p, Algorithm::Kem(K));
                 assert_eq!(
@@ -752,7 +757,7 @@ mod tests {
     fn a_profile_without_p384_ecdh_hkdf_sha384_and_aes_256_gcm_is_refused_before_any_input_rule() {
         let key = PrivateKey::generate(&fips()).unwrap();
         let blob = seal(&fips(), key.recipient(), DOMAIN, b"aad", b"secret").unwrap();
-        for p in [Profile::Bsi, Profile::Cnsa2] {
+        for p in [Profile::Bsi, Profile::Cnsa2, Profile::Kcmvp] {
             let a = crate::admit(p, Options::default());
             let refused = CryptoError::NotInProfile {
                 profile: p,

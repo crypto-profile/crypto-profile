@@ -1635,7 +1635,7 @@ macro_rules! conformance_tests {
                     assert_eq!(got, want, "{p} case {}", t["case"]);
                 }
             }
-            assert_eq!(profiles, 6);
+            assert_eq!(profiles, 7);
         }
 
         #[test]
@@ -1649,7 +1649,7 @@ macro_rules! conformance_tests {
                     86,
                     83,
                     31,
-                    6,
+                    7,
                 ),
                 (
                     KdfAlgorithm::HkdfSha384,
@@ -1657,7 +1657,7 @@ macro_rules! conformance_tests {
                     83,
                     80,
                     30,
-                    7,
+                    8,
                 ),
                 (
                     KdfAlgorithm::HkdfSha512,
@@ -1665,7 +1665,7 @@ macro_rules! conformance_tests {
                     83,
                     80,
                     30,
-                    6,
+                    7,
                 ),
             ] {
                 let cases = $crate::conformance::__wycheproof_kdf_cases(file);

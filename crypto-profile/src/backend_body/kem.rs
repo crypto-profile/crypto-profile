@@ -696,7 +696,12 @@ mod tests {
                 algorithm: Algorithm::Kem(K::MlKem768),
             })
         );
-        for p in [Profile::Bsi, Profile::Cnsa1, Profile::Fips1402] {
+        for p in [
+            Profile::Bsi,
+            Profile::Cnsa1,
+            Profile::Fips1402,
+            Profile::Kcmvp,
+        ] {
             let a = admit(p, Options::default());
             for &k in K::ALL {
                 assert_eq!(

@@ -151,6 +151,11 @@ mod tests {
             refused(Profile::Fips1403, 13, 112)
         );
         assert!(key(Profile::Fips1403, M::HmacSha384, 14).is_ok());
+        assert_eq!(
+            key(Profile::Kcmvp, M::HmacSha256, 13).err(),
+            refused(Profile::Kcmvp, 13, 112)
+        );
+        assert!(key(Profile::Kcmvp, M::HmacSha256, 14).is_ok());
         assert!(key(Profile::Unrestricted, M::HmacSha512, 65_536).is_ok());
         assert_eq!(
             key(Profile::Unrestricted, M::HmacSha512, 65_537).err(),

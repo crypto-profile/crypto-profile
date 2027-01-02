@@ -709,34 +709,47 @@ mod tests {
             Profile::Bsi,
             Profile::Fips1403,
             Profile::Fips1402,
+            Profile::Kcmvp,
         ];
         for (sig, allowed) in [
             (
                 CS::RsaPkcs1(H::Sha384),
-                [true, true, false, true, false, true, true],
+                [true, true, false, true, false, true, true, false],
+            ),
+            (
+                CS::RsaPkcs1(H::Sha256),
+                [true, true, false, false, false, true, true, false],
             ),
             (
                 CS::RsaPss(H::Sha384),
-                [true, true, false, true, true, true, true],
+                [true, true, false, true, true, true, true, false],
+            ),
+            (
+                CS::RsaPss(H::Sha256),
+                [true, true, false, false, true, true, true, true],
             ),
             (
                 CS::Ecdsa(PeerCurve::P384, H::Sha384),
-                [true, true, false, true, true, true, true],
+                [true, true, false, true, true, true, true, false],
             ),
             (
                 CS::Ecdsa(PeerCurve::P256, H::Sha384),
-                [true, true, false, false, false, true, true],
+                [true, true, false, false, false, true, true, false],
+            ),
+            (
+                CS::Ecdsa(PeerCurve::P256, H::Sha256),
+                [true, true, false, false, true, true, true, true],
             ),
             (
                 CS::Ed25519,
-                [true, false, false, false, false, false, false],
+                [true, false, false, false, false, false, false, false],
             ),
             (
                 CS::MlDsa(MlDsa87),
-                [true, false, true, false, false, true, false],
+                [true, false, true, false, false, true, false, false],
             ),
-            (CS::MlDsa(MlDsa65), [false; 7]),
-            (CS::Unknown, [false; 7]),
+            (CS::MlDsa(MlDsa65), [false; 8]),
+            (CS::Unknown, [false; 8]),
         ] {
             for (profile, allowed) in profiles.into_iter().zip(allowed) {
                 assert_eq!(
@@ -758,6 +771,13 @@ mod tests {
             (Profile::Bsi, 8192, true),
             (Profile::Fips1403, 2049, false),
             (Profile::Fips1403, 2050, true),
+            (Profile::Kcmvp, 2047, false),
+            (Profile::Kcmvp, 2048, true),
+            (Profile::Kcmvp, 2049, false),
+            (Profile::Kcmvp, 3071, false),
+            (Profile::Kcmvp, 3072, true),
+            (Profile::Kcmvp, 3073, false),
+            (Profile::Kcmvp, 4096, false),
         ] {
             assert_eq!(
                 key_allowed(
@@ -767,6 +787,58 @@ mod tests {
                 allowed
             );
         }
+    }
+
+    fn pss_digest(id: u8) -> Vec<u8> {
+        tlv(
+            0x30,
+            &[
+                tlv(6, &[0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, id]),
+                vec![5, 0],
+            ]
+            .concat(),
+        )
+    }
+
+    fn pss_mgf(id: u8) -> Vec<u8> {
+        tlv(
+            0x30,
+            &[
+                tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 8]),
+                pss_digest(id),
+            ]
+            .concat(),
+        )
+    }
+
+    fn pss_identifier(id: u8, salt: u8, mgf: &[u8]) -> Vec<u8> {
+        [
+            tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 10]),
+            tlv(
+                0x30,
+                &[
+                    tlv(0xa0, &pss_digest(id)),
+                    tlv(0xa1, mgf),
+                    tlv(0xa2, &[2, 1, salt]),
+                ]
+                .concat(),
+            ),
+        ]
+        .concat()
+    }
+
+    fn signed_with(alg: &[u8]) -> CertificateDer<'static> {
+        let leaf = certificate(&ec(P384, 97), true);
+        let mut seq = sequence(leaf.as_ref()).unwrap();
+        CertificateDer::from(tlv(
+            0x30,
+            &[
+                tlv(0x30, seq.value(0x30).unwrap()),
+                tlv(0x30, alg),
+                tlv(3, &[0, 1]),
+            ]
+            .concat(),
+        ))
     }
 
     #[test]
@@ -780,33 +852,8 @@ mod tests {
             }
         }
         for (id, hash, salt) in [(1, H::Sha256, 32), (2, H::Sha384, 48), (3, H::Sha512, 64)] {
-            let digest = tlv(
-                0x30,
-                &[
-                    tlv(6, &[0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, id]),
-                    vec![5, 0],
-                ]
-                .concat(),
-            );
-            let mgf = tlv(
-                0x30,
-                &[
-                    tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 8]),
-                    digest.clone(),
-                ]
-                .concat(),
-            );
-            let oid = tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 10]);
-            let make = |salt, mgf: &[u8]| {
-                [
-                    oid.clone(),
-                    tlv(
-                        0x30,
-                        &[tlv(0xa0, &digest), tlv(0xa1, mgf), tlv(0xa2, &[2, 1, salt])].concat(),
-                    ),
-                ]
-                .concat()
-            };
+            let mgf = pss_mgf(id);
+            let make = |salt, mgf: &[u8]| pss_identifier(id, salt, mgf);
             assert_eq!(
                 signature(&make(salt, &mgf), PeerKey::Rsa(3072)),
                 Ok(CS::RsaPss(hash))
@@ -822,19 +869,6 @@ mod tests {
     #[test]
     fn chain_edges_check_actual_signature_and_issuer_independently() {
         use crate::{CertificateSignature as CS, HashAlgorithm as H};
-        let cert = |alg: &[u8]| {
-            let leaf = certificate(&ec(P384, 97), true);
-            let mut seq = sequence(leaf.as_ref()).unwrap();
-            CertificateDer::from(tlv(
-                0x30,
-                &[
-                    tlv(0x30, seq.value(0x30).unwrap()),
-                    tlv(0x30, alg),
-                    tlv(3, &[0, 1]),
-                ]
-                .concat(),
-            ))
-        };
         for (oid, issuer, sig) in [
             (
                 vec![0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2],
@@ -867,6 +901,7 @@ mod tests {
                 Profile::Bsi,
                 Profile::Fips1403,
                 Profile::Fips1402,
+                Profile::Kcmvp,
             ] {
                 let rule = peer_certificate_rule(profile);
                 let expected = if !rule.signatures.contains(&sig) {
@@ -876,14 +911,14 @@ mod tests {
                 } else {
                     Ok(())
                 };
-                assert_eq!(check_edge(profile, &cert(&alg), issuer), expected);
+                assert_eq!(check_edge(profile, &signed_with(&alg), issuer), expected);
             }
         }
         let alg = tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 12]);
         for bits in [2048, 3072, 4096, 8192] {
             let key = PeerKey::Rsa(bits);
             assert_eq!(
-                check_edge(Profile::Cnsa1, &cert(&alg), key),
+                check_edge(Profile::Cnsa1, &signed_with(&alg), key),
                 if [3072, 4096].contains(&bits) {
                     Ok(())
                 } else {
@@ -925,6 +960,48 @@ mod tests {
             ),
             Err(Malformed)
         );
+    }
+
+    #[test]
+    fn kcmvp_takes_rsa_pss_sha256_from_2048_and_3072_bit_issuers_only() {
+        use crate::{CertificateSignature as CS, HashAlgorithm as H};
+        let pss_sha256 = signed_with(&pss_identifier(1, 32, &pss_mgf(1)));
+        for (issuer, allowed) in [
+            (PeerKey::Rsa(2047), false),
+            (PeerKey::Rsa(2048), true),
+            (PeerKey::Rsa(2049), false),
+            (PeerKey::Rsa(3071), false),
+            (PeerKey::Rsa(3072), true),
+            (PeerKey::Rsa(3073), false),
+            (PeerKey::Rsa(4096), false),
+            (PeerKey::RsaExponentOutOfRange(2048), false),
+            (PeerKey::RsaExponentOutOfRange(3072), false),
+        ] {
+            let expected = if allowed {
+                Ok(())
+            } else {
+                Err(PeerCertificateViolation::IssuerKey(issuer))
+            };
+            assert_eq!(
+                check_edge(Profile::Kcmvp, &pss_sha256, issuer),
+                expected,
+                "{issuer:?}"
+            );
+        }
+        let pss_sha384 = signed_with(&pss_identifier(2, 48, &pss_mgf(2)));
+        let pkcs1_sha256 = signed_with(&tlv(6, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 11]));
+        for (cert, sig) in [
+            (pss_sha384, CS::RsaPss(H::Sha384)),
+            (pkcs1_sha256, CS::RsaPkcs1(H::Sha256)),
+        ] {
+            for bits in [2048, 3072] {
+                assert_eq!(
+                    check_edge(Profile::Kcmvp, &cert, PeerKey::Rsa(bits)),
+                    Err(PeerCertificateViolation::ChainSignature(sig)),
+                    "{sig:?} {bits}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1085,6 +1162,8 @@ mod tests {
             (Fips1403, 3072, false),
             (Fips1402, 2048, false),
             (Fips1402, 3072, false),
+            (Kcmvp, 2048, false),
+            (Kcmvp, 3072, false),
         ] {
             let key = PeerKey::RsaExponentOutOfRange(bits);
             let cert = certificate(&rsa_with_exponent(bits, &[3]), true);
@@ -1187,57 +1266,58 @@ mod tests {
             Bsi,
             Fips1403,
             Fips1402,
+            Kcmvp,
         ];
         let mut cases = vec![
             (
                 ec(P256, 65),
                 PeerKey::Ec(crate::PeerCurve::P256),
-                [true, true, false, false, true, true, true],
+                [true, true, false, false, true, true, true, true],
             ),
             (
                 ec(P384, 97),
                 PeerKey::Ec(crate::PeerCurve::P384),
-                [true, true, false, true, true, true, true],
+                [true, true, false, true, true, true, true, false],
             ),
             (
                 ec(P521, 133),
                 PeerKey::Ec(crate::PeerCurve::P521),
-                [true, true, false, false, true, true, true],
+                [true, true, false, false, true, true, true, false],
             ),
             (
                 spki(ED, &[], &[1; 32]),
                 PeerKey::Ed25519,
-                [true, false, false, false, false, false, false],
+                [true, false, false, false, false, false, false, false],
             ),
             (
                 spki(ML44, &[], &vec![1; 1312]),
                 PeerKey::MlDsa(MlDsa44),
-                [false; 7],
+                [false; 8],
             ),
             (
                 spki(ML65, &[], &vec![1; 1952]),
                 PeerKey::MlDsa(MlDsa65),
-                [false, true, false, false, false, false, false],
+                [false, true, false, false, false, false, false, false],
             ),
             (
                 spki(ML87, &[], &vec![1; 2592]),
                 PeerKey::MlDsa(MlDsa87),
-                [true, true, true, false, false, true, false],
+                [true, true, true, false, false, true, false, false],
             ),
-            (spki(&[0x2a, 3], &[], &[1]), PeerKey::Unknown, [false; 7]),
+            (spki(&[0x2a, 3], &[], &[1]), PeerKey::Unknown, [false; 8]),
         ];
         for (bits, expected) in [
-            (2047, [false; 7]),
-            (2048, [true, false, false, false, false, true, true]),
-            (2049, [true, false, false, false, false, false, true]),
-            (2999, [true, false, false, false, false, false, true]),
-            (3000, [true, false, false, false, true, true, true]),
-            (3071, [true, false, false, false, true, false, true]),
-            (3072, [true, true, false, true, true, true, true]),
-            (3073, [true, true, false, false, true, false, true]),
-            (4096, [true, true, false, true, true, true, true]),
-            (8192, [true, true, false, false, true, true, true]),
-            (8193, [false; 7]),
+            (2047, [false; 8]),
+            (2048, [true, false, false, false, false, true, true, true]),
+            (2049, [true, false, false, false, false, false, true, false]),
+            (2999, [true, false, false, false, false, false, true, false]),
+            (3000, [true, false, false, false, true, true, true, false]),
+            (3071, [true, false, false, false, true, false, true, false]),
+            (3072, [true, true, false, true, true, true, true, true]),
+            (3073, [true, true, false, false, true, false, true, false]),
+            (4096, [true, true, false, true, true, true, true, false]),
+            (8192, [true, true, false, false, true, true, true, false]),
+            (8193, [false; 8]),
         ] {
             cases.push((rsa(bits), PeerKey::Rsa(bits), expected));
         }

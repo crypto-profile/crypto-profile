@@ -387,6 +387,40 @@ macro_rules! __conformance_key_agreement_tests {
         }
 
         #[test]
+        fn conformance_kcmvp_dhkem_p256_matches_rfc_9180() {
+            use vectors::rfc9180::CASES;
+            let a = admit(Profile::Kcmvp, Options::default());
+            let c = CASES.iter().find(|c| c.kem_id == 0x0010).unwrap();
+            let recipient = ecdh::StaticKey::from_scalar(&a, E::EcdhP256, &unhex(c.sk_rm_hex))
+                .unwrap();
+            let dhkem = |algorithm| kdf::Spec::Dhkem { algorithm };
+            assert_eq!(
+                bytes(recipient.agree(&unhex(c.enc_hex), &dhkem(KdfAlgorithm::HkdfSha256), 32)),
+                Ok(unhex(c.shared_secret_hex)),
+                "{}",
+                c.section
+            );
+            assert_eq!(
+                bytes(recipient.agree(&unhex(c.enc_hex), &dhkem(KdfAlgorithm::HkdfSha384), 48)),
+                Err(CryptoError::KdfSpecMismatch {
+                    algorithm: KdfAlgorithm::HkdfSha384
+                })
+            );
+            let p384 = Err(CryptoError::NotInProfile {
+                profile: Profile::Kcmvp,
+                algorithm: Algorithm::KeyAgreement(E::EcdhP384),
+            });
+            assert_eq!(
+                ecdh::StaticKey::from_scalar(&a, E::EcdhP384, &one(E::EcdhP384)).map(|_| ()),
+                p384
+            );
+            assert_eq!(
+                ecdh::EphemeralKey::generate(&a, E::EcdhP384).map(|_| ()),
+                p384
+            );
+        }
+
+        #[test]
         fn conformance_dhkem_takes_only_the_rfc_9180_pairings() {
             let a = unrestricted();
             for &k in KeyAgreementAlgorithm::ALL {
@@ -606,7 +640,11 @@ macro_rules! __conformance_key_agreement_tests {
                 let admits = a.key_agreements().contains(&E::EcdhP384)
                     && a.kdfs().contains(&KdfAlgorithm::HkdfSha384)
                     && a.aeads().contains(&AeadAlgorithm::Aes256Gcm);
-                assert_eq!(admits, !matches!(p, Profile::Bsi | Profile::Cnsa2), "{p}");
+                assert_eq!(
+                    admits,
+                    !matches!(p, Profile::Bsi | Profile::Cnsa2 | Profile::Kcmvp),
+                    "{p}"
+                );
                 let sealed = sealbox::seal(&a, key.recipient(), b"domain", b"aad", b"secret");
                 let opened = sealbox::open(&a, &key, b"domain", b"aad", blob.as_bytes());
                 let empty_domain = sealbox::open(&a, &key, b"", b"aad", b"");

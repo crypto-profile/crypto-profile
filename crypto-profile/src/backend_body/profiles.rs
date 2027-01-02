@@ -473,10 +473,10 @@ mod tests {
         assert_eq!(
             v.len(),
             if crate::MODULE.line == crate::ModuleLine::AwsLcFips3 {
-                9
+                11
             } else {
                 assert_eq!(crate::MODULE.line, crate::ModuleLine::AwsLcFips4);
-                11
+                13
             }
         );
         v
@@ -589,6 +589,7 @@ mod tests {
                     S::Rsa3072Sha384,
                     S::Rsa4096Sha384,
                 ],
+                Profile::Kcmvp => &[S::EcdsaP256Sha256],
                 _ => panic!("{p}: no expected key list"),
             };
             for o in [Options::default(), pq()] {
@@ -950,9 +951,11 @@ mod tests {
             assert!(resolve(p, Options::default()).is_ok(), "{p}");
             let empty_with_pq = match p {
                 Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 => true,
-                Profile::Unrestricted | Profile::Preferred | Profile::Cnsa2 | Profile::Fips1403 => {
-                    false
-                }
+                Profile::Unrestricted
+                | Profile::Preferred
+                | Profile::Cnsa2
+                | Profile::Fips1403
+                | Profile::Kcmvp => false,
                 _ => panic!("{p}: no expected post-quantum result"),
             };
             let want = empty_with_pq.then(|| (p, pq(), Family::KxGroup));
