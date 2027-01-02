@@ -298,7 +298,7 @@ pub enum CryptoError {
         /// The refused algorithm.
         algorithm: Algorithm,
     },
-    /// An HMAC key whose length is outside the profile's range.
+    /// An HMAC key whose length is outside the profile's range for the MAC.
     MacKeyLength {
         /// The profile.
         profile: Profile,

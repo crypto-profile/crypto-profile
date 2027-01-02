@@ -207,7 +207,7 @@ impl EphemeralKey {
     /// public key. Refuses, in this order: a `spec` whose algorithm is not of its kind, or a DHKEM
     /// HKDF RFC 9180 Table 2 does not pair with the curve (`CryptoError::KdfSpecMismatch`); a KDF
     /// the profile does not admit; an empty `info` or `fixed_info` unless `kdf_info_may_be_empty`;
-    /// an output length outside the KDF's bounds, or other than `Nsecret` for DHKEM; a peer key
+    /// a non-empty HKDF salt under `hkdf_salt_min_len` bytes; an output length outside the KDF's bounds, or other than `Nsecret` for DHKEM; a peer key
     /// that is not an uncompressed point (or 32 bytes for X25519) of the key's length; and a peer
     /// key the module's validation refuses, or an X25519 agreement whose shared secret is all
     /// zeros (`CryptoError::KeyAgreementPeerKey`).

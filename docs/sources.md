@@ -38,7 +38,7 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 
 ## South Korea
 
-The two GVI parts are KCMVP documents. NIS (National Intelligence Service), NSR (National Security Research Institute) and KISA (Korea Internet & Security Agency) run KCMVP (Part 1, preface). What the crate takes from them for TLS and for its interfaces is its own reading ([`docs/profiles.md`](profiles.md), the `kcmvp` entry in section 3). The maintainers read the 2025 editions from a copy the issuer did not publish. The issuer's board lists earlier editions only, so the link to the issuer's copy of each 2025 edition and that copy's SHA-256 are pending. When the issuer's files are in hand, every `kcmvp` entry and page below is checked against them before the link and hash are filled in. Page numbers are the printed ones.
+The two GVI parts are KCMVP documents. NIS (National Intelligence Service), NSR (National Security Research Institute) and KISA (Korea Internet & Security Agency) issue and manage KCMVP's validation criteria (Part 1, preface). What the crate takes from them for TLS and for its interfaces is its own reading ([`docs/profiles.md`](profiles.md), the `kcmvp` entry in section 3). The maintainers read the 2025 editions from a copy the issuer did not publish. The issuer's board lists earlier editions only, so the link to the issuer's copy of each 2025 edition and that copy's SHA-256 are pending. When the issuer's files are in hand, every `kcmvp` entry and page below is checked against them before the link and hash are filled in. Page numbers are the printed ones.
 
 | Document | Issuer | Edition | Link | Used by | SHA-256 |
 |---|---|---|---|---|---|

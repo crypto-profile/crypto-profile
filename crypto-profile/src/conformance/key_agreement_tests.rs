@@ -421,6 +421,37 @@ macro_rules! __conformance_key_agreement_tests {
         }
 
         #[test]
+        fn conformance_kcmvp_agree_refuses_a_short_salt_after_info_before_length() {
+            let a = admit(Profile::Kcmvp, Options::default());
+            let key = ecdh::StaticKey::from_scalar(&a, E::EcdhP256, &one(E::EcdhP256)).unwrap();
+            let peer = ecdh::EphemeralKey::generate(&a, E::EcdhP256).unwrap();
+            let agree = |bytes: usize, info: &[u8], len| {
+                let spec = kdf::Spec::Hkdf {
+                    algorithm: KdfAlgorithm::HkdfSha256,
+                    salt: Some(&[9; 32][..bytes]),
+                    info,
+                };
+                key.agree(peer.public_key(), &spec, len)
+                    .map(|k| k.as_bytes().len())
+            };
+            assert_eq!(
+                agree(31, b"", 0),
+                Err(CryptoError::KdfInfoEmpty {
+                    profile: Profile::Kcmvp
+                })
+            );
+            assert_eq!(
+                agree(31, b"x", 0),
+                Err(CryptoError::KdfSaltLength {
+                    profile: Profile::Kcmvp,
+                    bytes: 31,
+                    min_bytes: 32,
+                })
+            );
+            assert_eq!(agree(32, b"x", 32), Ok(32));
+        }
+
+        #[test]
         fn conformance_dhkem_takes_only_the_rfc_9180_pairings() {
             let a = unrestricted();
             for &k in KeyAgreementAlgorithm::ALL {
