@@ -250,6 +250,14 @@ macro_rules! __conformance_profile_tests {
                         continue;
                     }
                 };
+                if p == Profile::Kcmvp {
+                    assert_eq!(
+                        $crate::conformance::__empty_profile(&got.unwrap_err()),
+                        Some((p, on, Family::KeyAlgorithm)),
+                        "{p} {on}"
+                    );
+                    continue;
+                }
                 let r = got.unwrap();
                 let iana = |xs: Vec<u16>, want: Vec<u16>| assert_eq!(xs, want, "{p} {on}");
                 iana(
@@ -642,6 +650,41 @@ macro_rules! __conformance_profile_tests {
         }
 
         #[test]
+        fn kcmvp_serves_tls13_on_its_two_groups_only() {
+            let Some(k) = admitted(Profile::Kcmvp, Options::default()) else {
+                panic!("kcmvp resolves on every module");
+            };
+            let kx = |n: Negotiated| n.kx.iana();
+            assert_eq!(served(&tls13(&[K::Secp256r1MlKem768]), &k, kx), Ok(0x11EB));
+            assert_eq!(served(&tls13(&[K::Secp256r1]), &k, kx), Ok(0x0017));
+            let aes128 = peer(V::Tls13, C::Tls13Aes128GcmSha256, &[K::Secp256r1]);
+            assert_eq!(served(&aes128, &k, |n| n.suite.iana()), Ok(0x1301));
+            for g in [
+                K::Secp384r1,
+                K::X25519,
+                K::X25519MlKem768,
+                K::Secp384r1MlKem1024,
+                K::MlKem1024,
+            ] {
+                assert_eq!(served(&tls13(&[g]), &k, kx), err(NO_GROUP), "{g:?}");
+            }
+            let chacha = peer(V::Tls13, C::Tls13Chacha20Poly1305Sha256, &[K::Secp256r1]);
+            assert_eq!(served(&chacha, &k, |n| n.suite.iana()), err(NO_SUITE));
+            let tls12 = peer(V::Tls12, C::Tls12EcdheEcdsaAes256GcmSha384, &[K::Secp256r1]);
+            assert_eq!(served(&tls12, &k, |n| n.version.iana()), err(NO_TLS12));
+        }
+
+        #[test]
+        fn kcmvp_with_the_option_refuses_a_classical_only_peer() {
+            let Some(k) = admitted(Profile::Kcmvp, pq()) else {
+                panic!("kcmvp resolves with the option on every module");
+            };
+            let kx = |n: Negotiated| n.kx.iana();
+            assert_eq!(served(&tls13(&[K::Secp256r1]), &k, kx), err(NO_GROUP));
+            assert_eq!(served(&tls13(&[K::Secp256r1MlKem768]), &k, kx), Ok(0x11EB));
+        }
+
+        #[test]
         fn cnsa2_with_the_option_is_cnsa2() {
             let (a, b) = (
                 admitted(Profile::Cnsa2, Options::default()),
@@ -736,7 +779,8 @@ macro_rules! __conformance_profile_tests {
                     | Profile::Cnsa1
                     | Profile::Bsi
                     | Profile::Fips1403
-                    | Profile::Fips1402 => true,
+                    | Profile::Fips1402
+                    | Profile::Kcmvp => true,
                     _ => panic!("{p}: no expected FIPS classification"),
                 };
                 let cfg = client_builder(&r.tls)

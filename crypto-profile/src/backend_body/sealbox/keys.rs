@@ -201,7 +201,7 @@ mod tests {
             .unwrap()
             .to_pkcs8_der()
             .unwrap();
-        for p in [Profile::Bsi, Profile::Cnsa2] {
+        for p in [Profile::Bsi, Profile::Cnsa2, Profile::Kcmvp] {
             let a = admit(p, Options::default());
             let refused = Err(CryptoError::NotInProfile {
                 profile: p,

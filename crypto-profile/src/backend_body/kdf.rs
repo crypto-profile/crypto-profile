@@ -2,7 +2,9 @@
 //! one-step KDF (SP 800-56C Rev. 2 §4.1, option 1).
 use crate::{Admitted, CryptoError};
 use aws_lc_rs::kdf::{SskdfDigestAlgorithm, SskdfDigestAlgorithmId, get_sskdf_digest_algorithm};
-use crypto_profile::{Algorithm, HashAlgorithm, KdfAlgorithm, kdf_info_may_be_empty};
+use crypto_profile::{
+    Algorithm, HashAlgorithm, KdfAlgorithm, hkdf_salt_min_len, kdf_info_may_be_empty,
+};
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -120,8 +122,8 @@ pub(crate) fn matched(spec: &Spec<'_>) -> Result<KdfAlgorithm, CryptoError> {
 }
 
 /// The profile's rules for `spec`, after [`matched`]: the KDF's admission
-/// (`Admitted::admit_kdf`), an empty `info` or `fixed_info` unless `kdf_info_may_be_empty`, and
-/// an output outside `1..=algorithm.max_output_len()` bytes, or other than `Nsecret` for DHKEM.
+/// (`Admitted::admit_kdf`), an empty `info` or `fixed_info` unless `kdf_info_may_be_empty`, a
+/// non-empty HKDF salt under `hkdf_salt_min_len` bytes, and an output outside `1..=algorithm.max_output_len()` bytes, or other than `Nsecret` for DHKEM.
 pub(crate) fn admitted(a: &Admitted, spec: &Spec<'_>, len: usize) -> Result<(), CryptoError> {
     let (algorithm, info) = match *spec {
         Spec::Hkdf {
@@ -141,10 +143,28 @@ pub(crate) fn admitted(a: &Admitted, spec: &Spec<'_>, len: usize) -> Result<(), 
                     profile: a.profile(),
                 });
             }
+            if let Spec::Hkdf {
+                salt: Some(salt), ..
+            } = *spec
+            {
+                salt_len(a, algorithm, salt.len())?;
+            }
             output_len(algorithm, len)
         }
         None => nsecret_len(algorithm, len),
     }
+}
+
+fn salt_len(a: &Admitted, algorithm: KdfAlgorithm, bytes: usize) -> Result<(), CryptoError> {
+    let min_bytes = hkdf_salt_min_len(a.profile(), algorithm);
+    if bytes != 0 && bytes < min_bytes {
+        return Err(CryptoError::KdfSaltLength {
+            profile: a.profile(),
+            bytes,
+            min_bytes,
+        });
+    }
+    Ok(())
 }
 
 fn nsecret_len(algorithm: KdfAlgorithm, len: usize) -> Result<(), CryptoError> {
@@ -175,7 +195,8 @@ fn output_len(algorithm: KdfAlgorithm, len: usize) -> Result<(), CryptoError> {
 /// needs the keys only `ecdh`'s `agree` has, and a `spec` whose algorithm is not of its kind
 /// (`CryptoError::KdfSpecMismatch`); an algorithm `a`'s profile does
 /// not admit, or its module line lacks (`Admitted::admit_kdf`); an empty `info` or `fixed_info`
-/// unless `kdf_info_may_be_empty`; an output outside `1..=algorithm.max_output_len()` bytes; an
+/// unless `kdf_info_may_be_empty`; a non-empty HKDF salt under `hkdf_salt_min_len` bytes, which
+/// only `kcmvp` sets (`CryptoError::KdfSaltLength`); an output outside `1..=algorithm.max_output_len()` bytes; an
 /// empty `secret`.
 pub fn derive(
     a: &Admitted,
@@ -389,6 +410,43 @@ mod tests {
             under(Profile::Fips1403, K::HkdfSha256, b"", b"x", 32),
             Err(CryptoError::KdfSecretEmpty)
         );
+    }
+
+    #[test]
+    fn kcmvp_refuses_a_salt_shorter_than_the_hash_output() {
+        let a = admit(Profile::Kcmvp, Options::default());
+        let run = |k, salt: Option<&[u8]>, info: &[u8], len| {
+            derive(&a, &[7; 32], &hkdf(k, salt, info), len).map(|d| d.as_bytes().to_vec())
+        };
+        for (k, min_bytes) in [
+            (K::HkdfSha256, 32),
+            (K::HkdfSha384, 48),
+            (K::HkdfSha512, 64),
+        ] {
+            let salt = [9; 64];
+            for bytes in [1, min_bytes - 1] {
+                let refused = Err(CryptoError::KdfSaltLength {
+                    profile: Profile::Kcmvp,
+                    bytes,
+                    min_bytes,
+                });
+                assert_eq!(run(k, Some(&salt[..bytes]), b"purpose", 32), refused);
+                assert_eq!(run(k, Some(&salt[..bytes]), b"purpose", 0), refused);
+                assert_eq!(
+                    run(k, Some(&salt[..bytes]), b"", 32),
+                    Err(CryptoError::KdfInfoEmpty {
+                        profile: Profile::Kcmvp
+                    })
+                );
+                let fips = admit(Profile::Fips1403, Options::default());
+                let spec = hkdf(k, Some(&salt[..bytes]), b"purpose");
+                assert!(derive(&fips, &[7; 32], &spec, 32).is_ok());
+            }
+            assert!(run(k, Some(&salt[..min_bytes]), b"purpose", 32).is_ok());
+            let unsalted = run(k, None, b"purpose", 32);
+            assert!(unsalted.is_ok());
+            assert_eq!(run(k, Some(b""), b"purpose", 32), unsalted);
+        }
     }
 
     #[test]

@@ -263,6 +263,26 @@ pub const GOLDEN: &[Golden] = &[
             "rsa2048-sha384",
         ],
     },
+    Golden {
+        excluded: &[],
+        profile: Profile::Kcmvp,
+        pq: false,
+        versions: &[0x0304],
+        suites: &[0x1302, 0x1301],
+        groups: &[0x11EB, 0x0017],
+        schemes: &[0x0403, 0x0804],
+        keys: &["ecdsa-p256-sha256"],
+    },
+    Golden {
+        excluded: &[],
+        profile: Profile::Kcmvp,
+        pq: true,
+        versions: &[0x0304],
+        suites: &[0x1302, 0x1301],
+        groups: &[0x11EB],
+        schemes: &[0x0403, 0x0804],
+        keys: &["ecdsa-p256-sha256"],
+    },
 ];
 
 /// The independent per-line golden row, or the first empty-family refusal.
@@ -330,7 +350,7 @@ pub fn expected(module: Module, profile: Profile, options: Options) -> Result<Go
                     g.schemes = &[];
                     g.keys = &[];
                 }
-                Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 => {}
+                Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 | Profile::Kcmvp => {}
             }
             match profile {
                 Profile::Unrestricted | Profile::Preferred | Profile::Fips1403 | Profile::Cnsa2 => {
@@ -339,7 +359,7 @@ pub fn expected(module: Module, profile: Profile, options: Options) -> Result<Go
                         Algorithm::Signature(SignatureAlgorithm::MlDsa87),
                     ];
                 }
-                Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 => {}
+                Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 | Profile::Kcmvp => {}
             }
         }
     }
@@ -378,6 +398,7 @@ pub const MAC_GOLDEN: &[(Profile, &[MacAlgorithm], &[MacAlgorithm])] = &{
         (Profile::Bsi, &[H512, H384, H256], &[H512, H384, H256]),
         (Profile::Fips1403, &[H512, H384, H256], &[H512, H384, H256]),
         (Profile::Fips1402, &[H512, H384, H256], &[H512, H384, H256]),
+        (Profile::Kcmvp, &[H512, H384, H256], &[H512, H384, H256]),
     ]
 };
 
@@ -398,6 +419,7 @@ pub const KDF_GOLDEN: &[(Profile, &[KdfAlgorithm], &[KdfAlgorithm])] = &{
         (Profile::Bsi, &[K512, K384, K256], &[K512, K384, K256]),
         (Profile::Fips1403, ALL, ALL),
         (Profile::Fips1402, ALL, ALL),
+        (Profile::Kcmvp, ALL, ALL),
     ]
 };
 
@@ -414,6 +436,7 @@ pub const KEY_AGREEMENT_GOLDEN: &[(Profile, &[KeyAgreementAlgorithm])] = &{
         (Profile::Bsi, &[]),
         (Profile::Fips1403, &[P384, P521, P256]),
         (Profile::Fips1402, &[P384, P521, P256]),
+        (Profile::Kcmvp, &[P256]),
     ]
 };
 
@@ -430,6 +453,7 @@ pub const AEAD_GOLDEN: &[(Profile, &[AeadAlgorithm])] = &{
         (Profile::Bsi, &[A256, A128]),
         (Profile::Fips1403, &[A256, A128]),
         (Profile::Fips1402, &[A256, A128]),
+        (Profile::Kcmvp, &[A256, A128]),
     ]
 };
 
@@ -446,6 +470,7 @@ pub const KEM_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
         (Profile::Bsi, &[]),
         (Profile::Fips1403, &[K1024, K768, K512]),
         (Profile::Fips1402, &[]),
+        (Profile::Kcmvp, &[]),
     ]
 };
 
@@ -463,6 +488,7 @@ pub const KEM_DIRECT_GOLDEN: &[(Profile, &[KemAlgorithm])] = &{
         (Profile::Bsi, &[]),
         (Profile::Fips1403, &[K1024, K768, K512]),
         (Profile::Fips1402, &[]),
+        (Profile::Kcmvp, &[]),
     ]
 };
 
@@ -491,6 +517,7 @@ pub const KEY_TRANSPORT_GOLDEN: &[(Profile, &[KeyTransportAlgorithm], &[KeyTrans
             (Profile::Bsi, BSI, BSI),
             (Profile::Fips1403, ALL, ALL),
             (Profile::Fips1402, ALL, ALL),
+            (Profile::Kcmvp, &[B256, A256], &[B256, A256]),
         ]
     };
 
@@ -512,6 +539,7 @@ pub const HASH_GOLDEN: &[(Profile, &[HashAlgorithm], &[HashAlgorithm])] = &{
         (Profile::Bsi, ALL, ALL),
         (Profile::Fips1403, ALL, ALL),
         (Profile::Fips1402, ALL, ALL),
+        (Profile::Kcmvp, ALL, ALL),
     ]
 };
 
@@ -548,6 +576,7 @@ pub const SIGNATURE_GOLDEN: &[(Profile, &[SignatureAlgorithm], &[SignatureAlgori
         (Profile::Bsi, &[P4096, P3072], &[P4096, P3072]),
         (Profile::Fips1403, FIPS1403, FIPS1403),
         (Profile::Fips1402, FIPS1402, FIPS1402),
+        (Profile::Kcmvp, &[P256], &[P256]),
     ]
 };
 
@@ -869,7 +898,7 @@ mod tests {
 
     #[test]
     fn every_profile_and_option_has_exactly_one_golden_row() {
-        assert_eq!(GOLDEN.len(), 14);
+        assert_eq!(GOLDEN.len(), 16);
         for &p in Profile::ALL {
             for pq in [false, true] {
                 let n = GOLDEN
@@ -920,8 +949,8 @@ mod tests {
             assert_eq!(
                 successes,
                 match m.line {
-                    ModuleLine::AwsLcFips3 => 9,
-                    ModuleLine::AwsLcFips4 => 11,
+                    ModuleLine::AwsLcFips3 => 11,
+                    ModuleLine::AwsLcFips4 => 13,
                 }
             );
         }

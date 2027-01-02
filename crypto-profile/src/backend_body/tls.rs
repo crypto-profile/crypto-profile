@@ -891,6 +891,7 @@ fn rule_profile(rule: PeerCertificateRuleId) -> Result<crate::Profile, rustls::E
         PeerCertificateRuleId::Bsi => Ok(P::Bsi),
         PeerCertificateRuleId::Fips1403 => Ok(P::Fips1403),
         PeerCertificateRuleId::Fips1402 => Ok(P::Fips1402),
+        PeerCertificateRuleId::Kcmvp => Ok(P::Kcmvp),
         _ => Err(rustls::Error::InvalidCertificate(
             rustls::CertificateError::ApplicationVerificationFailure,
         )),
@@ -4603,6 +4604,14 @@ mod tests {
     }
 
     #[test]
+    fn every_profile_rule_maps_back_to_its_profile() {
+        for &p in crate::Profile::ALL {
+            let rule = crypto_profile::peer_certificate_rule(p).id;
+            assert_eq!(rule_profile(rule).ok(), Some(p), "{p}");
+        }
+    }
+
+    #[test]
     fn strict_cache_is_bounded_and_keeps_baseline_algorithms() {
         use PeerCertificateRuleId::*;
         let mut cache = HashMap::new();
@@ -4618,6 +4627,7 @@ mod tests {
                 Bsi,
                 Fips1403,
                 Fips1402,
+                Kcmvp,
             ] {
                 let key = TableKey {
                     scheme_bits: set.bits,
@@ -4644,9 +4654,9 @@ mod tests {
             }
         }
         let expected = if available_schemes().len() == 11 {
-            14329
+            16376
         } else {
-            7161
+            8184
         };
         assert_eq!(cache.len(), expected);
         let set = scheme_set(&[T::RsaPssSha384]).unwrap();

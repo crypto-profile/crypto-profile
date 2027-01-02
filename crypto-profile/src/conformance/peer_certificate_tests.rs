@@ -218,6 +218,33 @@ macro_rules! __conformance_peer_certificate_tests {
                 P::Preferred, V::Tls13, T::EcdsaNistp384Sha384, Some(E::ChainSignature(CS::Ed25519)));
         }
         #[test]
+        fn peer_certificate_kcmvp_p256() {
+            certificate_case(&issued(S::EcdsaP256Sha256, None, S::EcdsaP256Sha256),
+                P::Kcmvp, V::Tls13, T::EcdsaNistp256Sha256, None);
+        }
+        #[test]
+        fn peer_certificate_kcmvp_p384_ca() {
+            certificate_case(&issued(S::EcdsaP384Sha384, None, S::EcdsaP256Sha256),
+                P::Kcmvp, V::Tls13, T::EcdsaNistp256Sha256, Some(E::ChainSignature(CS::Ecdsa(EC::P384, H::Sha384))));
+        }
+        #[test]
+        fn peer_certificate_kcmvp_pkcs1_ca() {
+            certificate_case(&issued(S::Rsa3072Sha384, None, S::EcdsaP256Sha256),
+                P::Kcmvp, V::Tls13, T::EcdsaNistp256Sha256, Some(E::ChainSignature(CS::RsaPkcs1(H::Sha384))));
+        }
+        #[test]
+        fn peer_certificate_kcmvp_rsa_leaves() {
+            for leaf in [S::Rsa2048Sha384, S::Rsa3072Sha384] {
+                certificate_case(&issued(S::EcdsaP256Sha256, None, leaf),
+                    P::Kcmvp, V::Tls13, T::RsaPssSha256, None);
+            }
+        }
+        #[test]
+        fn peer_certificate_kcmvp_rsa4096_leaf() {
+            certificate_case(&issued(S::EcdsaP256Sha256, None, S::Rsa4096Sha384),
+                P::Kcmvp, V::Tls13, T::RsaPssSha256, Some(E::LeafKey(Key::Rsa(4096))));
+        }
+        #[test]
         fn peer_certificate_fips1402_rsa2048() {
             certificate_case(&issued(S::Rsa2048Sha384, None, S::Rsa2048Sha384),
                 P::Fips1402, V::Tls13, T::RsaPssSha384, None);
@@ -302,7 +329,7 @@ macro_rules! __conformance_peer_certificate_tests {
                     .signed_by(&key, &issuer).unwrap();
                 let mut roots = rustls::RootCertStore::empty();
                 roots.add(ca.der().clone()).unwrap();
-                for profile in [P::Unrestricted,P::Preferred,P::Fips1403,P::Fips1402,P::Bsi,P::Cnsa1,P::Cnsa2] {
+                for profile in [P::Unrestricted,P::Preferred,P::Fips1403,P::Fips1402,P::Bsi,P::Cnsa1,P::Cnsa2,P::Kcmvp] {
                     for strict in [false,true] {
                         let policy = resolve(profile, strict_options(strict)).unwrap().tls;
                         let cv = tls::server_cert_verifier_builder(Arc::new(roots.clone()),&policy).unwrap().build().unwrap();

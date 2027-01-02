@@ -4,7 +4,7 @@ This page lists every document a profile, citation or capability cell depends on
 
 ¹ A web page with no fixed edition, read but not stored, so there is no hash.
 
-Jurisdictions: [Australia](#australia) · [Canada](#canada) · [European Union](#european-union) · [Germany](#germany) · [United Kingdom](#united-kingdom) · [United States](#united-states)
+Jurisdictions: [Australia](#australia) · [Canada](#canada) · [European Union](#european-union) · [Germany](#germany) · [South Korea](#south-korea) · [United Kingdom](#united-kingdom) · [United States](#united-states)
 
 Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Interoperability](#interoperability) · [CAVP certificates](#cavp-certificates) · [4.x backend provenance](#4x-backend-provenance) · [3.x backend provenance](#3x-backend-provenance)
 
@@ -35,6 +35,16 @@ Standards and evidence: [NIST and CMVP](#nist-and-cmvp) · [IETF](#ietf) · [Int
 | TR-02102-1, Cryptographic Mechanisms: Recommendations and Key Lengths | BSI | Version 2026-01 (23 January 2026) | <https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-1.pdf?__blob=publicationFile> | `bsi` (HMAC: §5.2, Tables 4.1 and 5.2; HKDF: Table B.1 and §B.1.1, p. 73; hashing: Table 4.1, p. 47); signatures (§1.5, p. 22; Tables 5.3 and 5.4, pp. 51-52; §5.3.1, p. 52, also the RSA exponent of the `bsi` peer certificate rule; §5.3.4, p. 54; Table B.3, p. 75; §2.1, p. 28); ML-KEM (§2, p. 26; §2.4.3, Table 2.7, p. 38), `docs/profiles.md` section 16; RSA-OAEP (Table 2.2, p. 30; §2.3.2 and Table 2.4, p. 33; Remark 2.1, p. 27; Table 4.1, p. 47), `docs/profiles.md` section 17 | `f601cdf25c000b431573a307a3c125f3c51d301897089e7e63dde0449367a62a` |
 | TR-02102-2, Use of Transport Layer Security (TLS) | BSI | Version 2026-01 (27 January 2026) | <https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-2.pdf?__blob=publicationFile> | `bsi` | `a7f55c3403d45719287415d2698bf51e629aafe841e2e9867e8afe8749d238e5` |
 | Notice on replacing 256-bit elliptic curves (German) | BSI | 15 December 2026, updated 18 December 2026 | <https://www.bsi.bund.de/DE/Service-Navi/Presse/Alle-Meldungen-News/Meldungen/2026/KI-Modelle_Kryptografie_261215.html> | [decision 0023](decisions/0023-refusing-256-bit-curves.md) (context only; no profile follows it) | —¹ |
+
+## South Korea
+
+The two GVI parts are KCMVP documents. NIS (National Intelligence Service), NSR (National Security Research Institute) and KISA (Korea Internet & Security Agency) issue and manage KCMVP's validation criteria (Part 1, preface). What the crate takes from them for TLS and for its interfaces is its own reading ([`docs/profiles.md`](profiles.md), the `kcmvp` entry in section 3). The maintainers read the 2025 editions from a copy the issuer did not publish. The issuer's board lists earlier editions only, so the link to the issuer's copy of each 2025 edition and that copy's SHA-256 are pending. When the issuer's files are in hand, every `kcmvp` entry and page below is checked against them before the link and hash are filled in. Page numbers are the printed ones.
+
+| Document | Issuer | Edition | Link | Used by | SHA-256 |
+|---|---|---|---|---|---|
+| Cryptographic Module Implementation Guide (암호모듈 구현안내서), GVI Part 1 | KCMVP | December 2025 | pending | `kcmvp`: C.1 (pp. 74-75), GCM IVs, a residual; p. 77, AES from 1 January 2026 and tags; C.5 (pp. 79-81), the SecP256r1MLKEM768 hybrid and the KDFs; D.2 (p. 85), the KDFs and the TLS reading; `docs/profiles.md` sections 3, 4 (items 43-45), 10, 11, 13 and 16 | pending |
+| Cryptographic Module Implementation Guide (암호모듈 구현안내서), GVI Part 2 | KCMVP | October 2025 | pending | `kcmvp`: p. 3, the suites, AEADs and hashes; p. 4, HMAC and RSA-OAEP; pp. 55-56, HMAC key length; p. 5, the handshake schemes, the TLS key and the signatures; p. 6, the groups and ECDH; ch. 13, the ECDH cofactor; pp. 102-103 and 114, RSA key sizes and exponent, for the TLS exclusions and the `kcmvp` peer certificate rule; `docs/profiles.md` sections 3, 4 (item 46), 9 to 15 and 17 | pending |
+| KCMVP list of approved cryptographic algorithms | KISA (Korea Internet & Security Agency) | Web page, no date shown; read 2 January 2027 | <https://seed.kisa.or.kr/kisa/kcmvp/EgovVerification.do> | The Korean algorithms `kcmvp` does not offer (`docs/profiles.md` section 4, item 47) | —¹ |
 
 ## United Kingdom
 

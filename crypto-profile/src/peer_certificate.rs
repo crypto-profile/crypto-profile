@@ -19,6 +19,8 @@ pub enum PeerCertificateRuleId {
     Fips1403,
     /// The fips1402 profile rule.
     Fips1402,
+    /// The kcmvp profile rule.
+    Kcmvp,
 }
 
 /// A supported named elliptic curve.
@@ -387,6 +389,30 @@ static FIPS1402: PeerCertificateRule = PeerCertificateRule {
     ],
 };
 
+static KCMVP: PeerCertificateRule = PeerCertificateRule {
+    id: PeerCertificateRuleId::Kcmvp,
+    leaf_keys: PeerKeyRule {
+        ec_curves: &[P256],
+        rsa: Some(RsaSizeRule::Exact(&[2048, 3072])),
+        rsa_even_bits: false,
+        rsa_exponent_bounded: true,
+        ed25519: false,
+        ml_dsa: &[],
+    },
+    issuer_keys: PeerKeyRule {
+        ec_curves: &[P256],
+        rsa: Some(RsaSizeRule::Exact(&[2048, 3072])),
+        rsa_even_bits: false,
+        rsa_exponent_bounded: true,
+        ed25519: false,
+        ml_dsa: &[],
+    },
+    signatures: &[Ecdsa(P256, Sha256), RsaPss(Sha256)],
+    citations: &[
+        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025), pp. 5, 102-103, 114",
+    ],
+};
+
 /// The canonical, immutable certificate rule for a profile.
 pub fn peer_certificate_rule(profile: Profile) -> &'static PeerCertificateRule {
     match profile {
@@ -397,6 +423,7 @@ pub fn peer_certificate_rule(profile: Profile) -> &'static PeerCertificateRule {
         Profile::Bsi => &BSI,
         Profile::Fips1403 => &FIPS1403,
         Profile::Fips1402 => &FIPS1402,
+        Profile::Kcmvp => &KCMVP,
     }
 }
 
@@ -522,7 +549,7 @@ mod tests {
             PeerKeyRule,
             PeerKeyRule,
             &[CertificateSignature],
-        ); 7] = [
+        ); 8] = [
             (
                 Profile::Unrestricted,
                 PeerCertificateRuleId::Unrestricted,
@@ -693,6 +720,27 @@ mod tests {
                     ml_dsa: &[],
                 },
                 classical,
+            ),
+            (
+                Profile::Kcmvp,
+                PeerCertificateRuleId::Kcmvp,
+                PeerKeyRule {
+                    ec_curves: &[P256],
+                    rsa: Some(RsaSizeRule::Exact(&[2048, 3072])),
+                    rsa_even_bits: false,
+                    rsa_exponent_bounded: true,
+                    ed25519: false,
+                    ml_dsa: &[],
+                },
+                PeerKeyRule {
+                    ec_curves: &[P256],
+                    rsa: Some(RsaSizeRule::Exact(&[2048, 3072])),
+                    rsa_even_bits: false,
+                    rsa_exponent_bounded: true,
+                    ed25519: false,
+                    ml_dsa: &[],
+                },
+                &[Ecdsa(P256, Sha256), RsaPss(Sha256)],
             ),
         ];
         for (profile, id, leaf, issuer, signatures) in rows {

@@ -21,7 +21,7 @@ One reviewed place for an application's cryptographic choices:
   - key derivation (HKDF and the one-step KDF) under a profile, admitted with `admit` and derived through `kdf::derive`;
   - ECDH key agreement under a profile, through `ecdh::EphemeralKey` and `ecdh::StaticKey`, each completing into `kdf` (HKDF, the one-step KDF, or RFC 9180's DHKEM) so the shared secret never leaves the crate;
   - ML-KEM key encapsulation (ML-KEM-512, -768 and -1024) under a profile, through `kem`, where the shared secret never leaves the crate: it reaches a key only through `kdf` or as an AEAD key, each exit admitted per profile;
-  - RSA-OAEP key transport (RSA-2048, -3072 and -4096 with SHA-1, SHA-256, SHA-384 and SHA-512) under a profile, through `key_transport`; SHA-1 is there for interoperability with OpenTDF's KAS, is used only inside OAEP padding, is never offered as a hash, and is refused by `preferred`, `bsi`, `cnsa1` and `cnsa2`; every variant is `NotApproved` by the module's security policies (`docs/profiles.md` section 17);
+  - RSA-OAEP key transport (RSA-2048, -3072 and -4096 with SHA-1, SHA-256, SHA-384 and SHA-512) under a profile, through `key_transport`; SHA-1 is there for interoperability with OpenTDF's KAS, is used only inside OAEP padding, is never offered as a hash, and is refused by `preferred`, `bsi`, `cnsa1`, `cnsa2` and `kcmvp`; every variant is `NotApproved` by the module's security policies (`docs/profiles.md` section 17);
   - sealed boxes under a profile: ECDH on P-384 (`sealbox::seal`) and ML-KEM-1024 (`sealbox::mlkem::seal`);
   - signing and verification (ML-DSA-87, ECDSA, Ed25519, RSA with PKCS#1 v1.5 or PSS), under a profile for keys made through `signature::KeyPair::generate` or `KeyPair::from_pkcs8_der` and for `signature::verify`, ECDSA in DER or in the fixed-width form JOSE uses (`sign_fixed`, `verify_fixed`), with private keys taken only in the PKCS#8 structure their RFCs define and public keys only raw;
   - certificate requests for a `tls::CertificateKey`, a key of the profile's TLS key list that has no `sign`; it signs through the TLS key provider with the policy's TLS schemes, and its PKCS#8 export is the private key, which imports as a `signature::KeyPair` only under an `Admitted` whose signatures admit the algorithm (decision 0016, residuals 2 and 4).
@@ -30,7 +30,7 @@ One reviewed place for an application's cryptographic choices:
 ## What it is not
 
 - **Not new cryptography.** Every primitive is AWS-LC's, through aws-lc-rs.
-- **Not a validated module, and not FIPS-certified.** The validation status that matters is the AWS-LC FIPS module's, which this crate builds on; it does not change it or claim it. See the [CMVP lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) and the table below.
+- **Not a validated module, not FIPS-certified, and not KCMVP-validated.** The validation status that matters is the AWS-LC FIPS module's, which this crate builds on; it does not change it or claim it. See the [CMVP lists](https://csrc.nist.gov/projects/cryptographic-module-validation-program) and the table below.
 - Not affiliated with AWS or the rustls project.
 
 ## AWS-LC FIPS module lines
@@ -66,16 +66,19 @@ A profile is an algorithm set, not a validation claim.
 - `bsi`: BSI TR-02102-2 and TR-02102-1, version 2026-01.
 - `fips1403`: what FIPS 140-3 approves under the published texts, with SP 800-52r2 governing TLS.
 - `fips1402`: what FIPS 140-2 approved, for peers whose boundary is 140-2.
+- `kcmvp`: the algorithm set of the Korean KCMVP Cryptographic Module Implementation Guide (GVI), Part 1 (December 2025) and Part 2 (October 2025), less what the crate does not implement, with TLS 1.3 only as the crate's reading. Not a KCMVP validation: the crate has found no evidence that either AWS-LC FIPS module holds one, and the module-approval calls always refuse it. See [`docs/profiles.md`](docs/profiles.md#kcmvp).
 
 Resolution intersects the published profile set with module-line availability after Options, preserving preference order and reporting every line exclusion. This changes neither the governing text nor the module approval claim. See [per-line resolution](docs/decisions/0006-per-line-profile-resolution.md).
 
-The option "post-quantum key exchange required" (`pq_key_exchange_required`, set on `Options::default()`) keeps only ML-KEM and hybrid key exchange on any profile, and so TLS 1.3 only. Whether the running module is validated for a resolved profile is a separate call, `assert_module_approves`, which fails closed. Today it refuses every profile, because the evidence for the AWS-LC FIPS modules this crate links shows no TLS 1.2 (RFC 7627) or TLS 1.3 key-derivation test ([decision 0019](docs/decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
+The option "post-quantum key exchange required" (`pq_key_exchange_required`, set on `Options::default()`) keeps only ML-KEM and hybrid key exchange on any profile, and so TLS 1.3 only. Whether the running module is validated for a resolved profile is a separate call, `assert_module_approves`, which fails closed. Today it refuses every profile: `kcmvp` always, with `CryptoError::NoKcmvpValidation`, because the crate knows of no KCMVP validation for any module it links ([decision 0025](docs/decisions/0025-kcmvp-profile.md)), and the others because the evidence for the AWS-LC FIPS modules this crate links shows no TLS 1.2 (RFC 7627) or TLS 1.3 key-derivation test ([decision 0019](docs/decisions/0019-protocol-version-needs-its-kdf-cvl.md)).
 
 The option "refuse 256-bit curves" (`refuse_256_bit_curves`) removes P-256, X25519 and Ed25519 from any profile and refuses them in a TLS peer's certificates. It is off by default, and a precaution: no break of these curves is published. See [`docs/usage.md`](docs/usage.md) §6 and [decision 0023](docs/decisions/0023-refusing-256-bit-curves.md).
 
 ## Documentation
 
 - [`docs/usage.md`](docs/usage.md): choosing a backend, linkage, what the crate claims, TLS policies, limits and residuals.
+- [`docs/kcmvp.md`](docs/kcmvp.md): a developer guide to the `kcmvp` profile, from the build to a TLS 1.3 server and client.
+  - [`docs/ko/kcmvp.md`](docs/ko/kcmvp.md): 같은 안내서의 한국어 번역 (the same guide in Korean).
 - [`docs/profiles.md`](docs/profiles.md): the profiles, their governing texts and contents, the post-quantum option, module approval, named residuals and the after-2030 table.
 - [`docs/sources.md`](docs/sources.md): every document the profiles, citations and capability cells depend on, with edition, issuer link and SHA-256.
 - [`docs/decisions/`](docs/decisions/): the decision records.

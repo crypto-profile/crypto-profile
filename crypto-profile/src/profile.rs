@@ -33,6 +33,9 @@ pub enum Profile {
     Fips1403,
     /// What a FIPS 140-2 boundary approves under the published texts.
     Fips1402,
+    /// The KCMVP implementation guide (GVI) Parts 1 and 2, less what the crate does not implement.
+    /// An algorithm set, not a KCMVP validation.
+    Kcmvp,
 }
 
 /// The text a profile follows.
@@ -58,6 +61,7 @@ impl Profile {
         Profile::Bsi,
         Profile::Fips1403,
         Profile::Fips1402,
+        Profile::Kcmvp,
     ];
 
     /// The position of `self` in [`Self::ALL`].
@@ -71,6 +75,7 @@ impl Profile {
             Profile::Bsi => 4,
             Profile::Fips1403 => 5,
             Profile::Fips1402 => 6,
+            Profile::Kcmvp => 7,
         }
     }
 
@@ -84,6 +89,7 @@ impl Profile {
             Profile::Bsi => "bsi",
             Profile::Fips1403 => "fips1403",
             Profile::Fips1402 => "fips1402",
+            Profile::Kcmvp => "kcmvp",
         }
     }
 
@@ -121,6 +127,12 @@ impl Profile {
                     "FIPS 186-4",
                     "NIST SP 800-131A r2",
                     "NIST SP 800-52r2",
+                ],
+            },
+            Profile::Kcmvp => GoverningText::Published {
+                documents: &[
+                    "KCMVP Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
+                    "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
                 ],
             },
         }
@@ -257,6 +269,7 @@ impl Profile {
             Profile::Bsi => &BSI,
             Profile::Fips1403 => &FIPS1403,
             Profile::Fips1402 => &FIPS1402,
+            Profile::Kcmvp => &KCMVP,
         }
     }
 }
@@ -1002,6 +1015,68 @@ pub const FIPS1402: ProfileSpec = ProfileSpec {
     ],
 };
 
+/// `kcmvp`: the KCMVP Cryptographic Module Implementation Guide (GVI), Part 1 (December
+/// 2025) and Part 2 (October 2025), less what the crate does not implement. An algorithm set, not
+/// a KCMVP validation. Page numbers are the printed ones.
+/// - TLS 1.3 only: neither part has a TLS rule; this is the crate's reading, not a KCMVP ruling.
+/// - TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256: Part 2 p. 3; AES allowed from 2026-01-01,
+///   Part 1 p. 77.
+/// - SecP256r1MLKEM768, secp256r1: Part 1 C.5 (pp. 79-81); Part 2 p. 6.
+/// - ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256: Part 2 p. 5.
+/// - Key ECDSA P-256 with SHA-256: Part 2 p. 5.
+/// - MACs: HMAC-SHA-512, 384, 256: Part 2 p. 4; tags, Part 1 p. 77. A key is at
+///   least the hash's output length: Part 2 pp. 55-56.
+/// - KDFs: HKDF and the one-step KDF, each with SHA-512, 384, 256: Part 1 C.5 (pp. 80-81) and
+///   D.2 (p. 85). An empty `info`, or a non-empty salt shorter than the hash's output, is refused.
+/// - Key agreement: ECDH on P-256: Part 2 p. 6.
+/// - AEADs: AES-256-GCM, AES-128-GCM: Part 2 p. 3.
+/// - Hashes: SHA-512, 384, 256, SHA3-512, 384, 256: Part 2 p. 3.
+/// - Signatures: ECDSA P-256 with SHA-256: Part 2 p. 5.
+/// - No KEMs and no KEM direct exit: ML-KEM is not listed. In SecP256r1MLKEM768 it is the
+///   non-security component, which C.5 allows without naming an algorithm.
+/// - Key transport: RSA-OAEP at 3072, then 2048 bits, with SHA-256: Part 2 p. 4.
+/// - Excluded on purpose: P-384, P-521, X25519, Ed25519, ChaCha20-Poly1305, ML-KEM alone, ML-DSA,
+///   X25519MLKEM768 and SecP384r1MLKEM1024 (classical half not listed), TLS 1.2, RSA PKCS#1 v1.5
+///   and RSA 4096. RSA certificate keys and RSA signatures outside TLS are out because the crate's
+///   variants sign with SHA-384, and RSA-PSS is listed with SHA2-224 and SHA2-256 only.
+pub const KCMVP: ProfileSpec = ProfileSpec {
+    versions: &[V::Tls13],
+    cipher_suites: &[C::Tls13Aes256GcmSha384, C::Tls13Aes128GcmSha256],
+    kx_groups: &[K::Secp256r1MlKem768, K::Secp256r1],
+    signature_schemes: &[T::EcdsaNistp256Sha256, T::RsaPssSha256],
+    key_algorithms: &[S::EcdsaP256Sha256],
+    macs: &[
+        MacAlgorithm::HmacSha512,
+        MacAlgorithm::HmacSha384,
+        MacAlgorithm::HmacSha256,
+    ],
+    kdfs: &[
+        KdfAlgorithm::HkdfSha512,
+        KdfAlgorithm::HkdfSha384,
+        KdfAlgorithm::HkdfSha256,
+        KdfAlgorithm::OneStepSha512,
+        KdfAlgorithm::OneStepSha384,
+        KdfAlgorithm::OneStepSha256,
+    ],
+    key_agreements: &[KeyAgreementAlgorithm::EcdhP256],
+    aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+    kems: &[],
+    kem_direct: &[],
+    key_transports: &[
+        KeyTransportAlgorithm::RsaOaep3072Sha256,
+        KeyTransportAlgorithm::RsaOaep2048Sha256,
+    ],
+    hashes: &[
+        HashAlgorithm::Sha512,
+        HashAlgorithm::Sha384,
+        HashAlgorithm::Sha256,
+        HashAlgorithm::Sha3_512,
+        HashAlgorithm::Sha3_384,
+        HashAlgorithm::Sha3_256,
+    ],
+    signatures: &[S::EcdsaP256Sha256],
+};
+
 /// A profile narrowed by its options, every entry implemented by the module's backend, in the
 /// profile's preference order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1236,7 +1311,8 @@ fn unclassified_nss_macs(p: Profile) -> &'static [MacAlgorithm] {
         | Profile::Cnsa2
         | Profile::Bsi
         | Profile::Fips1403
-        | Profile::Fips1402 => &[],
+        | Profile::Fips1402
+        | Profile::Kcmvp => &[],
     }
 }
 
@@ -1248,7 +1324,8 @@ fn unclassified_nss_kdfs(p: Profile) -> &'static [KdfAlgorithm] {
         | Profile::Cnsa2
         | Profile::Bsi
         | Profile::Fips1403
-        | Profile::Fips1402 => &[],
+        | Profile::Fips1402
+        | Profile::Kcmvp => &[],
     }
 }
 
@@ -1260,7 +1337,8 @@ fn unclassified_nss_hashes(p: Profile) -> &'static [HashAlgorithm] {
         | Profile::Cnsa2
         | Profile::Bsi
         | Profile::Fips1403
-        | Profile::Fips1402 => &[],
+        | Profile::Fips1402
+        | Profile::Kcmvp => &[],
     }
 }
 
@@ -1272,7 +1350,8 @@ fn unclassified_nss_key_transports(p: Profile) -> &'static [KeyTransportAlgorith
         | Profile::Cnsa2
         | Profile::Bsi
         | Profile::Fips1403
-        | Profile::Fips1402 => &[],
+        | Profile::Fips1402
+        | Profile::Kcmvp => &[],
     }
 }
 
@@ -1284,7 +1363,8 @@ fn unclassified_nss_signatures(p: Profile) -> &'static [S] {
         | Profile::Cnsa2
         | Profile::Bsi
         | Profile::Fips1403
-        | Profile::Fips1402 => &[],
+        | Profile::Fips1402
+        | Profile::Kcmvp => &[],
     }
 }
 
@@ -1299,14 +1379,32 @@ pub const fn kdf_info_may_be_empty(profile: Profile) -> bool {
         | Profile::Cnsa1
         | Profile::Bsi
         | Profile::Fips1403
+        | Profile::Fips1402
+        | Profile::Kcmvp => false,
+    }
+}
+
+/// Whether `profile` requires a KCMVP validation of the module: `kcmvp` only. The crate
+/// knows of none for any module it links, so `assert_module_approves` and
+/// `assert_admitted_approved` refuse such a profile with `CryptoError::NoKcmvpValidation`.
+pub const fn requires_kcmvp_validation(profile: Profile) -> bool {
+    match profile {
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
         | Profile::Fips1402 => false,
+        Profile::Kcmvp => true,
     }
 }
 
 /// The shortest HMAC key, in bits, `profile` admits. 112 is the module's approved minimum: SP
 /// 800-131A r2 §10 Table 9 (p. 20) disallows shorter keys for MAC generation, and the AWS-LC FIPS
 /// 3.1.0 security policies list "Key Length: 112-524288" (Table 5, p. 9). `bsi` takes the 128 of
-/// TR-02102-1 Table 5.2 (p. 50). SP 800-107 r1 §5.3.2 (pp. 13-14): a key "shall have a security
+/// TR-02102-1 Table 5.2 (p. 50). `kcmvp`'s 256 is the lowest across its MACs; its minimum depends
+/// on the hash ([`mac_key_min_bits`]). SP 800-107 r1 §5.3.2 (pp. 13-14): a key "shall have a security
 /// strength that meets or exceeds the security strength required to protect the data".
 pub const fn mac_key_floor_bits(profile: Profile) -> usize {
     match profile {
@@ -1317,6 +1415,47 @@ pub const fn mac_key_floor_bits(profile: Profile) -> usize {
         | Profile::Cnsa1
         | Profile::Fips1403
         | Profile::Fips1402 => 112,
+        Profile::Kcmvp => 256,
+    }
+}
+
+/// The shortest key, in bits, `profile` admits for `algorithm`: under `kcmvp` the hash's output
+/// length (KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025), HMAC, pp.
+/// 55-56), elsewhere [`mac_key_floor_bits`].
+pub const fn mac_key_min_bits(profile: Profile, algorithm: MacAlgorithm) -> usize {
+    match profile {
+        Profile::Kcmvp => 8 * algorithm.hash().output_len(),
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => mac_key_floor_bits(profile),
+    }
+}
+
+/// The shortest non-empty HKDF salt, in bytes, `profile` admits for `algorithm`: 0 where there is
+/// no minimum. Under `kcmvp` it is the hash's output length, because the salt is the key of
+/// extract's HMAC ([`mac_key_min_bits`]; GVI Part 1 (December 2025) C.5, pp. 80-81). The one-step
+/// KDF takes no salt. No salt, or an empty one, is always admitted: it is HashLen zero bytes.
+pub const fn hkdf_salt_min_len(profile: Profile, algorithm: KdfAlgorithm) -> usize {
+    match profile {
+        Profile::Kcmvp => match algorithm {
+            KdfAlgorithm::HkdfSha256 | KdfAlgorithm::HkdfSha384 | KdfAlgorithm::HkdfSha512 => {
+                algorithm.hash().output_len()
+            }
+            KdfAlgorithm::OneStepSha256
+            | KdfAlgorithm::OneStepSha384
+            | KdfAlgorithm::OneStepSha512 => 0,
+        },
+        Profile::Unrestricted
+        | Profile::Preferred
+        | Profile::Cnsa2
+        | Profile::Cnsa1
+        | Profile::Bsi
+        | Profile::Fips1403
+        | Profile::Fips1402 => 0,
     }
 }
 
@@ -1479,7 +1618,8 @@ mod tests {
                 | Profile::Cnsa2
                 | Profile::Cnsa1
                 | Profile::Bsi
-                | Profile::Fips1403 => false,
+                | Profile::Fips1403
+                | Profile::Kcmvp => false,
             };
             assert_eq!(outside, want, "{p}");
         }
@@ -1506,6 +1646,156 @@ mod tests {
                 SignatureAlgorithm::EcdsaP521Sha512,
             ]
         );
+    }
+
+    #[test]
+    fn kcmvp_is_the_spec_table() {
+        assert_eq!(
+            *Profile::Kcmvp.spec(),
+            ProfileSpec {
+                versions: &[TlsVersion::Tls13],
+                cipher_suites: &[
+                    CipherSuite::Tls13Aes256GcmSha384,
+                    CipherSuite::Tls13Aes128GcmSha256,
+                ],
+                kx_groups: &[KxGroup::Secp256r1MlKem768, KxGroup::Secp256r1],
+                signature_schemes: &[
+                    TlsSignatureScheme::EcdsaNistp256Sha256,
+                    TlsSignatureScheme::RsaPssSha256,
+                ],
+                key_algorithms: &[S::EcdsaP256Sha256],
+                macs: &[
+                    MacAlgorithm::HmacSha512,
+                    MacAlgorithm::HmacSha384,
+                    MacAlgorithm::HmacSha256,
+                ],
+                kdfs: &[
+                    KdfAlgorithm::HkdfSha512,
+                    KdfAlgorithm::HkdfSha384,
+                    KdfAlgorithm::HkdfSha256,
+                    KdfAlgorithm::OneStepSha512,
+                    KdfAlgorithm::OneStepSha384,
+                    KdfAlgorithm::OneStepSha256,
+                ],
+                key_agreements: &[KeyAgreementAlgorithm::EcdhP256],
+                aeads: &[AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+                hashes: &[
+                    HashAlgorithm::Sha512,
+                    HashAlgorithm::Sha384,
+                    HashAlgorithm::Sha256,
+                    HashAlgorithm::Sha3_512,
+                    HashAlgorithm::Sha3_384,
+                    HashAlgorithm::Sha3_256,
+                ],
+                signatures: &[S::EcdsaP256Sha256],
+                kems: &[],
+                kem_direct: &[],
+                key_transports: &[
+                    KeyTransportAlgorithm::RsaOaep3072Sha256,
+                    KeyTransportAlgorithm::RsaOaep2048Sha256,
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn kcmvp_under_each_option() {
+        let modules = [
+            M3S,
+            Module {
+                linkage: Linkage::Dynamic,
+                ..M3S
+            },
+            M4S,
+            Module {
+                linkage: Linkage::Dynamic,
+                ..M4S
+            },
+        ];
+        for module in modules {
+            for bits in 0..16u8 {
+                let options = Options {
+                    pq_key_exchange_required: bits & 1 != 0,
+                    peer_certificates_match_profile: bits & 2 != 0,
+                    cnsa1_unclassified_nss: bits & 4 != 0,
+                    refuse_256_bit_curves: bits & 8 != 0,
+                };
+                let case = format!("{module:?} {options}");
+                let want = if options.refuse_256_bit_curves {
+                    Err(CryptoError::EmptyProfile {
+                        profile: Profile::Kcmvp,
+                        options,
+                        category: Family::KeyAlgorithm,
+                    })
+                } else {
+                    Ok(Selection {
+                        versions: vec![TlsVersion::Tls13],
+                        cipher_suites: vec![
+                            CipherSuite::Tls13Aes256GcmSha384,
+                            CipherSuite::Tls13Aes128GcmSha256,
+                        ],
+                        kx_groups: if options.pq_key_exchange_required {
+                            vec![KxGroup::Secp256r1MlKem768]
+                        } else {
+                            vec![KxGroup::Secp256r1MlKem768, KxGroup::Secp256r1]
+                        },
+                        signature_schemes: vec![
+                            TlsSignatureScheme::EcdsaNistp256Sha256,
+                            TlsSignatureScheme::RsaPssSha256,
+                        ],
+                        key_algorithms: vec![S::EcdsaP256Sha256],
+                        excluded: vec![],
+                    })
+                };
+                assert_eq!(select(Profile::Kcmvp, options, module), want, "{case}");
+                let curves = !options.refuse_256_bit_curves;
+                assert_eq!(
+                    select_admitted(Profile::Kcmvp, options, module),
+                    AdmittedSelection {
+                        macs: vec![
+                            MacAlgorithm::HmacSha512,
+                            MacAlgorithm::HmacSha384,
+                            MacAlgorithm::HmacSha256,
+                        ],
+                        kdfs: vec![
+                            KdfAlgorithm::HkdfSha512,
+                            KdfAlgorithm::HkdfSha384,
+                            KdfAlgorithm::HkdfSha256,
+                            KdfAlgorithm::OneStepSha512,
+                            KdfAlgorithm::OneStepSha384,
+                            KdfAlgorithm::OneStepSha256,
+                        ],
+                        key_agreements: if curves {
+                            vec![KeyAgreementAlgorithm::EcdhP256]
+                        } else {
+                            vec![]
+                        },
+                        aeads: vec![AeadAlgorithm::Aes256Gcm, AeadAlgorithm::Aes128Gcm],
+                        hashes: vec![
+                            HashAlgorithm::Sha512,
+                            HashAlgorithm::Sha384,
+                            HashAlgorithm::Sha256,
+                            HashAlgorithm::Sha3_512,
+                            HashAlgorithm::Sha3_384,
+                            HashAlgorithm::Sha3_256,
+                        ],
+                        signatures: if curves {
+                            vec![S::EcdsaP256Sha256]
+                        } else {
+                            vec![]
+                        },
+                        kems: vec![],
+                        kem_direct: vec![],
+                        key_transports: vec![
+                            KeyTransportAlgorithm::RsaOaep3072Sha256,
+                            KeyTransportAlgorithm::RsaOaep2048Sha256,
+                        ],
+                        excluded: vec![],
+                    },
+                    "{case}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1669,9 +1959,11 @@ mod tests {
     fn the_option_keeps_post_quantum_groups_tls13_and_no_pkcs1_schemes() {
         for &p in Profile::ALL {
             let refused = match p {
-                Profile::Unrestricted | Profile::Preferred | Profile::Cnsa2 | Profile::Fips1403 => {
-                    false
-                }
+                Profile::Unrestricted
+                | Profile::Preferred
+                | Profile::Cnsa2
+                | Profile::Fips1403
+                | Profile::Kcmvp => false,
                 Profile::Cnsa1 | Profile::Bsi | Profile::Fips1402 => true,
             };
             match select(p, PQ, M4S) {
@@ -1774,7 +2066,8 @@ mod tests {
                 "cnsa1",
                 "bsi",
                 "fips1403",
-                "fips1402"
+                "fips1402",
+                "kcmvp"
             ]
         );
         for &p in Profile::ALL {
@@ -1796,6 +2089,8 @@ mod tests {
             "bsi2026",
             "preferred,",
             "default",
+            "KCMVP",
+            "kcmvp ",
         ] {
             assert_eq!(
                 bad.parse::<Profile>(),
@@ -1817,14 +2112,14 @@ mod tests {
                 .copied()
                 .map(Profile::ordinal)
                 .collect::<Vec<_>>(),
-            std::array::from_fn::<usize, 7, _>(|i| i)
+            std::array::from_fn::<usize, 8, _>(|i| i)
         );
     }
 
     #[test]
     fn governing_texts_are_the_published_editions() {
         use GoverningText::{CrateRecommendation as Own, Published};
-        let table: [(Profile, GoverningText); 7] = [
+        let table: [(Profile, GoverningText); 8] = [
             (Profile::Unrestricted, Own),
             (Profile::Preferred, Own),
             (
@@ -1870,6 +2165,15 @@ mod tests {
                         "FIPS 186-4",
                         "NIST SP 800-131A r2",
                         "NIST SP 800-52r2",
+                    ],
+                },
+            ),
+            (
+                Profile::Kcmvp,
+                Published {
+                    documents: &[
+                        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 1 (December 2025)",
+                        "KCMVP Cryptographic Module Implementation Guide (GVI) Part 2 (October 2025)",
                     ],
                 },
             ),
@@ -2010,6 +2314,13 @@ mod tests {
                             Err(CryptoError::EmptyProfile { category: a, .. }),
                             Err(CryptoError::EmptyProfile { category: b, .. }),
                         ) => assert_eq!(a, b, "{p}"),
+                        (
+                            Ok(_),
+                            Err(CryptoError::EmptyProfile {
+                                category: Family::KeyAlgorithm,
+                                ..
+                            }),
+                        ) if p == Profile::Kcmvp => {}
                         (off, on) => panic!("{p}: {off:?} {on:?}"),
                     }
                     let (off, on) = (
@@ -2225,7 +2536,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(pairs, 2 * (4 * 6 + 3 * 6 + 3 * 6 + 3 * 6) + 1 + 2);
+        assert_eq!(pairs, 2 * (4 * 6 + 3 * 6 + 3 * 6 + 3 * 6 + 6) + 1 + 2);
     }
 
     #[test]
@@ -2312,9 +2623,27 @@ mod tests {
                 | Profile::Cnsa1
                 | Profile::Bsi
                 | Profile::Fips1403
-                | Profile::Fips1402 => false,
+                | Profile::Fips1402
+                | Profile::Kcmvp => false,
             };
             assert_eq!(kdf_info_may_be_empty(p), may, "{p}");
+        }
+    }
+
+    #[test]
+    fn only_kcmvp_requires_a_kcmvp_validation() {
+        for &p in Profile::ALL {
+            let requires = match p {
+                Profile::Kcmvp => true,
+                Profile::Unrestricted
+                | Profile::Preferred
+                | Profile::Cnsa2
+                | Profile::Cnsa1
+                | Profile::Bsi
+                | Profile::Fips1403
+                | Profile::Fips1402 => false,
+            };
+            assert_eq!(requires_kcmvp_validation(p), requires, "{p}");
         }
     }
 
@@ -2329,9 +2658,42 @@ mod tests {
                 | Profile::Cnsa1
                 | Profile::Fips1403
                 | Profile::Fips1402 => 112,
+                Profile::Kcmvp => 256,
             };
             assert_eq!(mac_key_floor_bits(p), floor, "{p}");
+            let mut lowest = usize::MAX;
+            for (m, output_bits) in [
+                (MacAlgorithm::HmacSha256, 256),
+                (MacAlgorithm::HmacSha384, 384),
+                (MacAlgorithm::HmacSha512, 512),
+            ] {
+                let want = if p == Profile::Kcmvp {
+                    output_bits
+                } else {
+                    floor
+                };
+                assert_eq!(mac_key_min_bits(p, m), want, "{p} {m:?}");
+                lowest = lowest.min(want);
+            }
+            assert_eq!(lowest, floor, "{p}");
         }
         assert_eq!(MAC_KEY_MAX_BITS, 524_288);
+    }
+
+    #[test]
+    fn only_kcmvp_sets_a_minimum_hkdf_salt() {
+        for &p in Profile::ALL {
+            for (k, output_len) in [
+                (KdfAlgorithm::HkdfSha256, 32),
+                (KdfAlgorithm::HkdfSha384, 48),
+                (KdfAlgorithm::HkdfSha512, 64),
+                (KdfAlgorithm::OneStepSha256, 0),
+                (KdfAlgorithm::OneStepSha384, 0),
+                (KdfAlgorithm::OneStepSha512, 0),
+            ] {
+                let want = if p == Profile::Kcmvp { output_len } else { 0 };
+                assert_eq!(hkdf_salt_min_len(p, k), want, "{p} {k:?}");
+            }
+        }
     }
 }

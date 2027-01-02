@@ -204,6 +204,9 @@ pub enum CryptoError {
     SelfTest,
     /// This backend does not expose the module's on-demand self-test.
     SelfTestUnavailable,
+    /// `assert_module_approves` or `assert_admitted_approved` for a profile that requires a KCMVP
+    /// validation (`requires_kcmvp_validation`): none is known for the running module.
+    NoKcmvpValidation,
     /// Key generation failed.
     KeyGeneration(Algorithm),
     /// A signature did not verify.
@@ -295,7 +298,7 @@ pub enum CryptoError {
         /// The refused algorithm.
         algorithm: Algorithm,
     },
-    /// An HMAC key whose length is outside the profile's range.
+    /// An HMAC key whose length is outside the profile's range for the MAC.
     MacKeyLength {
         /// The profile.
         profile: Profile,
@@ -323,6 +326,15 @@ pub enum CryptoError {
     KdfInfoEmpty {
         /// The profile.
         profile: Profile,
+    },
+    /// An HKDF salt, other than an empty one, shorter than the profile admits.
+    KdfSaltLength {
+        /// The profile.
+        profile: Profile,
+        /// The salt's length in bytes.
+        bytes: usize,
+        /// The shortest salt the profile admits, in bytes.
+        min_bytes: usize,
     },
     /// A profile that admits an empty KDF `info`, which the module does not approve; refused by
     /// `assert_admitted_approved` when the caller names `Family::Kdf` and the profile admits any
@@ -450,6 +462,9 @@ impl fmt::Display for CryptoError {
             CryptoError::SelfTestUnavailable => {
                 f.write_str("this backend does not expose the module's on-demand self-test")
             }
+            CryptoError::NoKcmvpValidation => {
+                f.write_str("no KCMVP validation is known for the running module")
+            }
             CryptoError::KeyGeneration(a) => write!(f, "key generation for {a:?} failed"),
             CryptoError::Verify => f.write_str("the signature does not verify"),
             CryptoError::Sign => f.write_str("signing failed"),
@@ -538,6 +553,14 @@ impl fmt::Display for CryptoError {
             CryptoError::KdfInfoEmpty { profile } => {
                 write!(f, "the {profile} profile refuses an empty KDF info")
             }
+            CryptoError::KdfSaltLength {
+                profile,
+                bytes,
+                min_bytes,
+            } => write!(
+                f,
+                "an HKDF salt of {bytes} bytes is shorter than the {min_bytes} bytes the {profile} profile requires"
+            ),
             CryptoError::KdfInfoMayBeEmpty { profile } => write!(
                 f,
                 "the {profile} profile admits an empty KDF info, which the module does not approve"
@@ -638,6 +661,10 @@ mod tests {
             "this backend does not expose the module's on-demand self-test"
         );
         assert_eq!(
+            CryptoError::NoKcmvpValidation.to_string(),
+            "no KCMVP validation is known for the running module"
+        );
+        assert_eq!(
             CryptoError::Unavailable(Algorithm::Signature(SignatureAlgorithm::MlDsa87)).to_string(),
             "Signature(MlDsa87) is not available on this backend's module"
         );
@@ -734,7 +761,7 @@ mod tests {
             cnsa1_unclassified_nss: false,
             refuse_256_bit_curves: false,
         };
-        let table: [(CryptoError, &str); 29] = [
+        let table: [(CryptoError, &str); 30] = [
             (
                 CryptoError::EmptyProfile {
                     profile: Profile::Cnsa1,
@@ -821,6 +848,14 @@ mod tests {
                     profile: Profile::Fips1403,
                 },
                 "the fips1403 profile refuses an empty KDF info",
+            ),
+            (
+                CryptoError::KdfSaltLength {
+                    profile: Profile::Kcmvp,
+                    bytes: 13,
+                    min_bytes: 32,
+                },
+                "an HKDF salt of 13 bytes is shorter than the 32 bytes the kcmvp profile requires",
             ),
             (
                 CryptoError::KdfInfoMayBeEmpty {

@@ -1,6 +1,6 @@
 //! HMAC (FIPS 198-1) under a profile.
 use crate::{Admitted, CryptoError};
-use crypto_profile::{Algorithm, MAC_KEY_MAX_BITS, MacAlgorithm, mac_key_floor_bits};
+use crypto_profile::{Algorithm, MAC_KEY_MAX_BITS, MacAlgorithm, mac_key_min_bits};
 use std::fmt;
 
 fn alg(m: MacAlgorithm) -> Result<aws_lc_rs::hmac::Algorithm, CryptoError> {
@@ -27,7 +27,7 @@ pub struct Tag(aws_lc_rs::hmac::Tag);
 impl Key {
     /// A key for `algorithm`. Refuses an algorithm `a`'s profile does not admit or its module line
     /// lacks (`Admitted::admit_mac`), then a key
-    /// outside `mac_key_floor_bits(a.profile())..=MAC_KEY_MAX_BITS`. Panics only if the module
+    /// outside `mac_key_min_bits(a.profile(), algorithm)..=MAC_KEY_MAX_BITS`. Panics only if the module
     /// fails to initialise the HMAC context.
     pub fn new(a: &Admitted, algorithm: MacAlgorithm, key: &[u8]) -> Result<Key, CryptoError> {
         check(a, algorithm, key)?;
@@ -55,7 +55,7 @@ impl Key {
 
 fn check(a: &Admitted, algorithm: MacAlgorithm, key: &[u8]) -> Result<(), CryptoError> {
     a.admit_mac(algorithm)?;
-    let min_bits = mac_key_floor_bits(a.profile());
+    let min_bits = mac_key_min_bits(a.profile(), algorithm);
     if key.len() < min_bits.div_ceil(8) || key.len() > MAC_KEY_MAX_BITS / 8 {
         return Err(CryptoError::MacKeyLength {
             profile: a.profile(),
@@ -151,6 +151,17 @@ mod tests {
             refused(Profile::Fips1403, 13, 112)
         );
         assert!(key(Profile::Fips1403, M::HmacSha384, 14).is_ok());
+        for (m, len) in [
+            (M::HmacSha256, 32),
+            (M::HmacSha384, 48),
+            (M::HmacSha512, 64),
+        ] {
+            assert_eq!(
+                key(Profile::Kcmvp, m, len - 1).err(),
+                refused(Profile::Kcmvp, len - 1, 8 * len)
+            );
+            assert!(key(Profile::Kcmvp, m, len).is_ok());
+        }
         assert!(key(Profile::Unrestricted, M::HmacSha512, 65_536).is_ok());
         assert_eq!(
             key(Profile::Unrestricted, M::HmacSha512, 65_537).err(),
