@@ -77,6 +77,8 @@ The option "refuse 256-bit curves" (`refuse_256_bit_curves`) removes P-256, X255
 ## Documentation
 
 - [`docs/usage.md`](docs/usage.md): choosing a backend, linkage, what the crate claims, TLS policies, limits and residuals.
+- [`docs/kcmvp.md`](docs/kcmvp.md): a developer guide to the `kcmvp` profile, from the build to a TLS 1.3 server and client.
+  - [`docs/ko/kcmvp.md`](docs/ko/kcmvp.md): 같은 안내서의 한국어 번역 (the same guide in Korean).
 - [`docs/profiles.md`](docs/profiles.md): the profiles, their governing texts and contents, the post-quantum option, module approval, named residuals and the after-2030 table.
 - [`docs/sources.md`](docs/sources.md): every document the profiles, citations and capability cells depend on, with edition, issuer link and SHA-256.
 - [`docs/decisions/`](docs/decisions/): the decision records.

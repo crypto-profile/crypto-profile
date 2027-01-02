@@ -1,6 +1,6 @@
 # Using crypto-profile
 
-This guide covers the core crate `crypto-profile` and the backends `crypto-profile-awslc3` and `crypto-profile-awslc4`. The named profiles are in [`profiles.md`](profiles.md).
+This guide covers the core crate `crypto-profile` and the backends `crypto-profile-awslc3` and `crypto-profile-awslc4`. The named profiles are in [`profiles.md`](profiles.md). For the `kcmvp` profile, [`kcmvp.md`](kcmvp.md) is a shorter guide, in English and in Korean ([`ko/kcmvp.md`](ko/kcmvp.md)).
 
 Citations of the form `crate-x.y.z/path:line` refer to that crate's published source at that version. Paths without a version refer to this repository.
 
